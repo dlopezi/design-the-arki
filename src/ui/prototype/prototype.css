@@ -1,0 +1,83 @@
+/* PROTOTYPE: styles for the three icon variants. Throwaway; see prototype/component-icons branch. */
+
+/* ---------- A · colour cards ---------- */
+.va-bar { gap: 8px; align-items: flex-end; }
+.va-card { --role: #4f8ef7; position: relative; flex: none; width: 82px; height: 104px; padding: 0; border-radius: 12px; overflow: hidden;
+  display: grid; grid-template-rows: 1fr auto auto; color: #fff; text-align: center;
+  background: color-mix(in srgb, var(--role) 22%, #0e1a2e); border: 2px solid color-mix(in srgb, var(--role) 70%, #fff 0%);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--role) 45%, #000); transition: transform .12s; }
+button.va-card:hover { transform: translateY(-4px); }
+.va-card kbd { position: absolute; top: 4px; left: 6px; font: 10px ui-monospace, monospace; color: #fff; opacity: .75; }
+.va-card .va-art { display: grid; place-items: center; margin: 6px 10px 0; border-radius: 9px;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--role) 85%, #fff) 0%, var(--role) 70%); }
+.va-card .va-name { font-size: 10.5px; font-weight: 600; line-height: 1.1; padding: 3px 3px 2px; min-height: 2.4em; display: grid; place-items: center; }
+.va-card .va-cost { font: 600 11px ui-monospace, monospace; padding: 2px 0 3px; background: color-mix(in srgb, var(--role) 55%, #000); }
+.va-card.static { display: inline-grid; }
+.va-badge { --role: #4f8ef7; flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: #fff;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--role) 85%, #fff) 0%, var(--role) 70%);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--role) 45%, #000); }
+.va-badge.small { width: 28px; height: 28px; border-radius: 7px; }
+
+/* ---------- B · line icons ---------- */
+.vb-bar { gap: 6px; align-items: center; }
+.vb-chip { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 12px 0 22px;
+  border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); font-size: 13px; white-space: nowrap; }
+.vb-chip:hover { border-color: var(--accent); }
+.vb-chip.static { padding-left: 12px; }
+.vb-chip kbd { position: absolute; left: 9px; font: 10px ui-monospace, monospace; color: var(--muted); }
+.vb-chip small { color: var(--muted); font-family: ui-monospace, monospace; }
+.vb-icon { display: inline-flex; vertical-align: -3px; margin-right: 6px; color: #cfe0f7; }
+
+/* ---------- C · characters ---------- */
+.vc-bar { gap: 4px; align-items: flex-end; padding: 0 8px 6px; border-bottom: 5px solid #3a4c6b; border-radius: 0 0 6px 6px;
+  background: linear-gradient(transparent 60%, color-mix(in srgb, #3a4c6b 35%, transparent)); }
+.vc-slot { position: relative; flex: none; width: 76px; display: flex; flex-direction: column; align-items: center; gap: 1px;
+  padding: 4px 0 0; background: none; border: 0; color: var(--fg); }
+.vc-slot kbd { position: absolute; top: 2px; left: 6px; font: 10px ui-monospace, monospace; color: var(--muted); }
+.vc-slot .vc-char { transition: transform .15s; animation: vc-bob 2.4s ease-in-out infinite; }
+.vc-slot:nth-child(2n) .vc-char { animation-delay: -1.2s; }
+.vc-slot:hover .vc-char { transform: translateY(-5px) scale(1.06); }
+.vc-coin { font: 700 11px ui-monospace, monospace; color: #3a2a00; background: radial-gradient(circle at 40% 35%, #ffe07a, #e0a91c);
+  border-radius: 999px; padding: 1px 7px; box-shadow: 0 1px 0 #8a6200; }
+.vc-name { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.vc-node { flex: none; display: inline-flex; }
+.vc-char.mood-stressed { animation: vc-shake .25s linear infinite; }
+.vc-char.mood-busy { animation: vc-bob 0.9s ease-in-out infinite; }
+@keyframes vc-bob { 50% { transform: translateY(-2px); } }
+@keyframes vc-shake { 25% { transform: translateX(-1px) rotate(-2deg); } 75% { transform: translateX(1px) rotate(2deg); } }
+@media (prefers-reduced-motion: reduce) { .vc-char, .vc-slot .vc-char { animation: none !important; } }
+
+/* ---------- Diagram nodes with an icon ---------- */
+.c4-component.with-icon.box { flex-direction: row; align-items: center; gap: 10px; }
+.c4-component.with-icon .c4-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.c4-component.with-icon.container .c4-head-row { display: flex; align-items: center; gap: 10px; }
+.c4-component.with-icon.v-B.box { flex-direction: column; align-items: stretch; gap: 1px; }
+.c4-instance.with-icon { flex-direction: row; align-items: center; gap: 8px; padding-left: 8px; }
+.c4-instance.with-icon .c4-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.c4-instance.with-icon.v-B { flex-direction: column; align-items: stretch; padding-left: 12px; gap: 0; }
+
+/* ---------- Mobile and medium layouts ---------- */
+.compact .bottom-bar .va-card { width: 64px; height: 92px; }
+.compact .bottom-bar .va-card .va-art { margin: 5px 7px 0; }
+@media (max-width: 699px) { .proto-switcher.proto-switcher { top: 58px; bottom: auto; right: 8px; } }
+.compact .bottom-bar .vc-slot { width: 64px; }
+.compact .bottom-bar .vc-bar { padding-bottom: 2px; }
+.game.medium .va-card { width: 74px; height: 96px; }
+@media (hover: none) { .va-card kbd, .vb-chip kbd, .vc-slot kbd { display: none; } .vb-chip { padding-left: 12px; } }
+
+/* ---------- Switcher and icon sheet ---------- */
+.proto-switcher { position: fixed; z-index: 1000; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 4px;
+  padding: 4px; border-radius: 999px; background: #fff; color: #111; font: 13px system-ui, sans-serif; box-shadow: 0 4px 18px rgba(0,0,0,.45); }
+.proto-switcher button { border: 0; background: #eee; color: #111; border-radius: 999px; min-width: 28px; height: 28px; padding: 0 10px; cursor: pointer; font-size: 13px; }
+.proto-switcher button:hover { background: #ddd; }
+.proto-switcher span { padding: 0 8px; white-space: nowrap; }
+.proto-sheet-backdrop { position: fixed; inset: 0; z-index: 1001; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 16px; }
+.proto-sheet { width: min(760px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 14px; padding: 16px 20px 20px; color: var(--fg); }
+.proto-sheet header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.proto-sheet header button { background: none; border: 0; color: var(--fg); font-size: 22px; cursor: pointer; }
+.proto-sheet h3 { margin: 14px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.proto-sheet-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.proto-sheet-item { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.proto-sheet { display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: 32px; }
+.proto-sheet header { flex-basis: 100%; }

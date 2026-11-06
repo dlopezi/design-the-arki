@@ -21,6 +21,7 @@ import { ModePicker } from './modePicker';
 import { LEVELS_HASH, levelsHref } from './routes';
 import { Landing } from './landing';
 import { feedbackUrl, track } from '../analytics/analytics';
+import { PrototypeSwitcher } from './prototype/PrototypeSwitcher'; // PROTOTYPE
 
 const EMPTY: Design = { components: [], connections: [] };
 /** Real seconds the playback of a whole level takes. */
@@ -504,6 +505,8 @@ export function App() {
   const mode = route.mode;
   const next = ids[ids.indexOf(level.id) + 1];
   return (
+    <>
+    <PrototypeSwitcher />{/* PROTOTYPE */}
     <ReactFlowProvider key={`${level.id}/${mode}`}>
       <Game level={level} newTypes={level.allowedComponents.filter(type => !levels.slice(0, ids.indexOf(level.id)).some(l => l.allowedComponents.includes(type)))} mode={mode} initialDesign={progress.levels[level.id]?.designs?.[mode] ?? startingDesign(level, mode)}
         nextLevelId={next ?? null}
@@ -512,5 +515,6 @@ export function App() {
         tutorial={!tutorialDone && mode === 'guided' && level.tutorial ? level.tutorial : null}
         onTutorialDone={() => update(withTutorialDone)} />
     </ReactFlowProvider>
+    </>
   );
 }
