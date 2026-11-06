@@ -15,6 +15,7 @@ import { LevelSelect } from './levelSelect';
 import { isUnlocked, loadProgress, resetProgress, saveProgress, withDesign, withPass, withTutorialDone, type Progress } from '../progress/progress';
 import { hintAllowed, isMode, startingDesign, type Mode } from '../levels/modes';
 import { ModePicker } from './modePicker';
+import { LandingPrototype, landingVariant } from './landing/landing.prototype';
 import { feedbackUrl, track } from '../analytics/analytics';
 
 const EMPTY: Design = { components: [], connections: [] };
@@ -354,6 +355,8 @@ export function App() {
   }, [level, locked]);
 
   if (!level || locked) {
+    // PROTOTYPE: landing-page variants (?landing=A|B|C). Dev server only.
+    if (import.meta.env.DEV && landingVariant()) return <LandingPrototype levels={levels} progress={progress} />;
     return <LevelSelect levels={levels} progress={progress} notice={notice} storageWorks={storageWorks}
       onReset={() => { setProgress(resetProgress()); setNotice(null); }} />;
   }
