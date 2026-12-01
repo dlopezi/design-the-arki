@@ -181,4 +181,35 @@ describe('the Hot Shard among the Shards of a building', () => {
     expect(hotShardOf([FULL_LOAD - 0.01, 0.1])).toBeNull();
     expect(hotShardOf([1, ROOMY_LOAD])).toBeNull();
   });
+
+  it('weighs requests by their effort and feed read cost on Shards too', () => {
+    // 100 feed reads/s with fan-out on read (20 reads each = 2000 reads/s) across two small Shards (400 reads/s each).
+    const flow = solve(
+      { buildings: [b('api', 'appServer'), b('db', 'database', 2)], links: [link('client', 'api'), link('api', 'db')] },
+      { rps: 100, mix: { readFeed: 1 }, shardKeys: { userId: [0.5, 0.5] }, feed: { subscription: 'feed', followers: 30, follows: 20 } },
+    );
+    expect(flow.shards.db).toEqual([1, 1]);
+    expect(flow.answered).toBeCloseTo(40); // 800 reads/s capacity / 20 reads per feed
+    expect(flow.drop.db).toBeCloseTo(60);
+  });
+
+  it('keeps fan-out on read while the Feed Worker is still being built, and never puts dropped feed writes into a Message Queue', () => {
+    const wf = b('wf', 'worker', 2, { subscription: 'feed' });
+    wf.instances.forEach(i => { i.buildLeftS = 4; });
+    const buildingFlow = solve(
+      { buildings: [b('api', 'appServer'), b('db', 'database'), b('t', 'topic'), wf], links: [link('client', 'api'), link('api', 'db'), link('api', 't'), link('t', 'wf'), link('wf', 'db')] },
+      { rps: 50, mix: { post: 0.1, readFeed: 0.9 }, subscriptions: ['feed'], feed: { subscription: 'feed', followers: 30, follows: 20 } },
+    );
+    expect(buildingFlow.fanOutOnWrite).toBe(false);
+    expect(buildingFlow.feedReadCost).toBe(20);
+
+    // Once serving, flooded feed writes stay owed to the Feed Subscription instead of entering an unrelated Message Queue.
+    const flooded = solve(
+      { buildings: [b('api', 'appServer'), b('db', 'database'), b('q', 'messageQueue'), b('t', 'topic', 1, { partitions: 3 }), b('wf', 'worker', 3, { subscription: 'feed' })],
+        links: [link('client', 'api'), link('api', 'db'), link('api', 't'), link('t', 'wf'), link('wf', 'db')] },
+      { rps: 10, mix: { post: 1 }, subscriptions: ['feed'], feed: { subscription: 'feed', followers: 100, follows: 20 } },
+    );
+    expect(flooded.carried.backlog.q ?? 0).toBe(0);
+    expect(flooded.carried.subBacklog.feed).toBeGreaterThan(5);
+  });
 });

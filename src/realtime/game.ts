@@ -189,14 +189,16 @@ function addLink(s: GameState, from: string, to: string): GameState {
   const links = from === CLIENT ? s.links.filter(l => l.from !== CLIENT || !sameEntrance(l.to, to)) : s.links;
   return { ...s, links: [...links, { from, to }] };
 }
+const isOver = (s: Pick<GameState, 'phase'>) => s.phase === 'won' || s.phase === 'lost';
 /** The player connects two buildings (or the users to one). */
 export function connect(s: GameState, from: string, to: string): GameState {
+  if (isOver(s)) return s;
   const reason = linkProblem(s, from, to);
   if (reason) return { ...s, events: log(s, { kind: 'refused', from, to, reason }) };
   return { ...addLink(s, from, to), events: log(s, { kind: 'linked', from, to }) };
 }
 export function disconnect(s: GameState, from: string, to: string): GameState {
-  if (!s.links.some(l => l.from === from && l.to === to)) return s;
+  if (isOver(s) || !s.links.some(l => l.from === from && l.to === to)) return s;
   return { ...s, links: s.links.filter(l => !(l.from === from && l.to === to)), events: log(s, { kind: 'unlinked', from, to }) };
 }
 /** The default wiring for a new building: what a player almost always wants. */
@@ -293,11 +295,12 @@ function autoLink(s: GameState, b: Building): GameState {
 }
 /** Throws away the player's changes and connects everything the default way again. */
 export function rewire(s: GameState): GameState {
+  if (isOver(s)) return s;
   const empty = { ...s, links: [] as Link[], buildings: [] as Building[] };
   const wired = s.buildings.reduce((acc, b) => autoLink({ ...acc, buildings: [...acc.buildings, b] }, b), empty);
   return { ...s, links: wired.links };
 }
-export const setAutoLink = (s: GameState, on: boolean): GameState => ({ ...s, autoLink: on });
+export const setAutoLink = (s: GameState, on: boolean): GameState => (isOver(s) ? s : { ...s, autoLink: on });
 
 // ───────── Building ─────────
 /** Why the player cannot build this type now, or null. */
@@ -348,6 +351,7 @@ export function build(s: GameState, type: string, level: GameLevel, catalog: Cat
 }
 /** Removes one instance (the last one removes the building and its connections), giving part of the price back. */
 export function demolish(s: GameState, id: string, catalog: Catalog = defaultCatalog): GameState {
+  if (isOver(s)) return s;
   const b = s.buildings.find(x => x.id === id); if (!b) return s;
   // The Backlog is never dropped: a queue that still holds Messages stays until the Workers have taken them.
   if (catalog[b.type]?.queue && (s.backlog[id] ?? 0) >= EMPTY_BACKLOG) return { ...s, events: log(s, { kind: 'refused', reason: 'queueHoldsMessages' }) };
@@ -370,6 +374,7 @@ export const resizeCost = (b: Building, size: string, catalog: Catalog = default
   (instancePrice({ ...b, params: { ...b.params, size } }, catalog) - Math.round(instancePrice(b, catalog) * REFUND)) * b.instances.length;
 /** Changes the size (app servers) or tier (databases): pay, then every instance is rebuilt, fallen ones included. */
 export function resize(s: GameState, id: string, size: string, catalog: Catalog = defaultCatalog): GameState {
+  if (isOver(s)) return s;
   const b = s.buildings.find(x => x.id === id);
   if (!b || (b.params.size ?? catalog[b.type]!.defaultSize) === size || !catalog[b.type]!.sizes?.[size]) return s;
   const cost = resizeCost(b, size, catalog);
@@ -419,16 +424,17 @@ export function setPartitionKey(s: GameState, id: string, key: string, level: Ga
 }
 /** Sets the Celebrity Limit of a Feed Worker, in followers, or none (undefined): free and immediate, a change of configuration. */
 export function setCelebrityLimit(s: GameState, id: string, limit: number | undefined): GameState {
+  if (isOver(s)) return s;
   const b = s.buildings.find(x => x.id === id), spec = b && defaultCatalog[b.type]?.celebrityLimit;
   if (!spec || (limit !== undefined && !spec.options.includes(limit))) return s;
   return { ...s, buildings: s.buildings.map(x => { if (x.id !== id) return x; const { celebrityLimit: _old, ...params } = x.params; return { ...x, params: limit === undefined ? params : { ...params, celebrityLimit: limit } }; }) };
 }
 /** Changes the Client Limit of an API Gateway, in requests per second for each client: free and immediate. */
 export const setClientLimit = (s: GameState, id: string, limitRps: number): GameState =>
-  ({ ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, limitRps } } : b)) });
+  (isOver(s) ? s : { ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, limitRps } } : b)) });
 /** Changes a cache's TTL: free and immediate. */
 export const setTtl = (s: GameState, id: string, ttlS: number): GameState =>
-  ({ ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, ttlS } } : b)) });
+  (isOver(s) ? s : { ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, ttlS } } : b)) });
 
 /** Calls the users now instead of waiting: the wave starts and the skipped seconds pay a bonus. */
 export function callNow(s: GameState): GameState {

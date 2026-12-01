@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Design } from '../catalog/types';
 import { hotShardOf } from './flow';
-import { BUILD_PHASE_S, PASSIVE_INCOME, build, callNow, connect, contentAge, createGame, setCelebrityLimit, setClientLimit, setPartitionKey, setPartitions, setSubscription, upkeepPerS, runToEnd, buildProblem, demolish, disconnect, resize, run, setShardKey, setTtl, starsOf, toDesign, type GameLevel, type GameState } from './game';
+import { BUILD_PHASE_S, PASSIVE_INCOME, build, callNow, connect, contentAge, createGame, setCelebrityLimit, setClientLimit, setPartitionKey, setPartitions, setSubscription, upkeepPerS, runToEnd, buildProblem, demolish, disconnect, resize, rewire, run, setShardKey, setTtl, starsOf, toDesign, type GameLevel, type GameState } from './game';
 
 const level: GameLevel = {
   allowedComponents: ['loadBalancer', 'appServer', 'cache', 'database'],
@@ -1371,5 +1371,27 @@ describe('events: a Worker instance that goes down makes its group rebalance; a 
   it('without a spare, two instances read three Partitions: one reads two and falls behind', () => {
     const s = at(3, 30);
     expect(s.subBacklog['notifications']).toBeGreaterThan(20);
+  });
+});
+
+describe('once a level is won or lost, the design and money no longer change', () => {
+  it('ignores demolish, resize, wiring and parameter changes after winning', () => {
+    const simple: GameLevel = {
+      allowedComponents: ['appServer', 'cache', 'database'],
+      componentOptions: {},
+      requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+      play: { startMoney: 200, wave: { rps: 100, lengthS: 10 }, starMoney: [150, 220] },
+    };
+    const won = runToEnd(callNow(createGame(simple, {
+      components: [{ id: 'api', type: 'appServer' }, { id: 'c', type: 'cache' }, { id: 'db', type: 'database' }],
+      connections: [['client', 'api'], ['api', 'c'], ['c', 'db']],
+    })), simple);
+    expect(won.phase).toBe('won');
+    expect(demolish(won, 'c')).toBe(won);
+    expect(resize(won, 'api', 'large')).toBe(won);
+    expect(disconnect(won, 'api', 'c')).toBe(won);
+    expect(connect(won, 'api', 'db')).toBe(won);
+    expect(rewire(won)).toBe(won);
+    expect(setTtl(won, 'c', 120)).toBe(won);
   });
 });

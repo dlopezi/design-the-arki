@@ -194,24 +194,6 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
   /** Writes per second each building served: what a Read Replica has to copy. */
   const writesServed: Record<string, number> = {};
   const add = (map: Record<string, number>, key: string, v: number) => { map[key] = (map[key] ?? 0) + v; };
-  /**
-   * Fan-out on write (ADR-0009): a Worker serving the feed's Subscription, fed posts and with a way to a building that stores feeds.
-   * Without one, every feed read gathers the posts of each followed account (fan-out on read).
-   */
-  const feedWorker = feed ? buildings.find(b => b.params.subscription === feed.subscription && links.some(l => l.to === b.id)
-    && links.some(l => l.from === b.id && !!catalog[byId.get(l.to)?.type ?? '']?.feedStore)) : undefined;
-  // The Celebrity Limit: accounts above it are not fanned out on write. Set under a normal account's followers, nobody is.
-  const celebrityLimit = feedWorker?.params.celebrityLimit ?? Infinity;
-  const fanOutOnWrite = !!feedWorker && feed!.followers <= celebrityLimit;
-  // A hybrid feed read also gathers the posts of the celebrities the user follows, which were not written into the feed.
-  const mergedCelebrities = fanOutOnWrite && feed?.celebrity && feed.celebrity.followers > celebrityLimit ? feed.celebrity.followed : 0;
-  const readCost = !feed ? 1 : fanOutOnWrite ? 1 + mergedCelebrities : feed.follows;
-  const feedReadCost = (spec: Catalog[string]) => (feed && spec.feedStore ? readCost : 1);
-  /** The capacity the requests reaching a building use, in normal requests per second: each Request Type weighs by its effort. */
-  const demandOn = (id: string, spec: Catalog[string], requests: number) => {
-    const weighted = Object.entries(inflowBy[id] ?? {}).reduce((sum, [channel, x]) => sum + x * (typeOfChannel(channel) === READ_FEED ? feedReadCost(spec) : spec.effort?.[typeOfChannel(channel)] ?? 1), 0);
-    return weighted || requests; // no recorded traffic by type (nothing reached it): the plain request count
-  };
   /** Whether a building is split into several Shards: a shardable one, with more than one instance, in a level that offers Shard Keys. */
   const isSharded = (b: Building) => !!catalog[b.type]?.shardable && !!keys && Object.keys(keys).length > 0 && b.instances.length > 1;
   let answered = 0, rejected = 0;
@@ -221,8 +203,8 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
   const subRelease: Record<string, number> = {}, subCapacity: Record<string, number> = {};
   const partitionLoads: Record<string, number[]> = {}, partBacklog: Record<string, number[]> = {};
   const subBefore = (sub: string) => before.subBacklog[sub] ?? 0;
-  /** Requests dropped that were already answered by a queue: they are not the users' errors. */
-  let lostInBackground = 0;
+  /** Requests dropped that were already answered by a queue or Topic: they are not the users' errors. */
+  let lostInBackground = 0, lostFromQueue = 0, lostFeedWrites = 0, feedWritesPerPost = 0;
 
   // Behind a component that spreads requests (a load balancer, a queue) every serving instance works; otherwise only the first.
   // A building marked `balanced` (a Read Replica) is spread over by whoever calls it.
@@ -256,6 +238,31 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
     }
     return finishable.get(key)!;
   };
+  /**
+   * Fan-out on write (ADR-0009): a serving Worker for the feed's Subscription, fed from a building that carries posts and
+   * connected to a serving building that stores feeds. Without one, every feed read gathers each followed account (fan-out on read).
+   */
+  const feedWorker = feed ? buildings.find(b => b.params.subscription === feed.subscription && (usable[b.id] ?? 0) > 0
+    && links.some(l => l.to === b.id && (l.from === CLIENT || ((usable[l.from] ?? 0) > 0 && accepts(l.from, POST))))
+    && links.some(l => l.from === b.id && (usable[l.to] ?? 0) > 0 && !!catalog[byId.get(l.to)?.type ?? '']?.feedStore)) : undefined;
+  // The Celebrity Limit: accounts above it are not fanned out on write. Set under a normal account's followers, nobody is.
+  const celebrityLimit = feedWorker?.params.celebrityLimit ?? Infinity;
+  const fanOutOnWrite = !!feedWorker && feed!.followers <= celebrityLimit;
+  // A hybrid feed read also gathers the posts of the celebrities the user follows, which were not written into the feed.
+  const mergedCelebrities = fanOutOnWrite && feed?.celebrity && feed.celebrity.followers > celebrityLimit ? feed.celebrity.followed : 0;
+  const readCost = !feed ? 1 : fanOutOnWrite ? 1 + mergedCelebrities : feed.follows;
+  const feedReadCost = (spec: Catalog[string]) => (feed && spec.feedStore ? readCost : 1);
+  /** The capacity the requests reaching a building use, in normal requests per second: each Request Type weighs by its effort. */
+  const demandOn = (id: string, spec: Catalog[string], requests: number) => {
+    const weighted = Object.entries(inflowBy[id] ?? {}).reduce((sum, [channel, x]) => sum + x * (typeOfChannel(channel) === READ_FEED ? feedReadCost(spec) : spec.effort?.[typeOfChannel(channel)] ?? 1), 0);
+    return weighted || requests; // no recorded traffic by type (nothing reached it): the plain request count
+  };
+  const recordBackgroundDrop = (channel: string, amount: number) => {
+    lostInBackground += amount;
+    const t = typeOfChannel(channel);
+    if (t === FEED_WRITE) lostFeedWrites += amount;
+    else if (!(t === POST && subscriptions.length > 0)) lostFromQueue += amount;
+  };
   /** Requests per second of each channel reaching each building. */
   const inflowBy: Record<string, Record<string, number>> = {};
   const send = (from: string, channel: string, amount: number) => {
@@ -270,7 +277,7 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
     // A building that prefers this type (a Read Replica for reads) gets it before the others that also accept it.
     const preferred = targets.filter(to => specOf(to)?.prefers?.includes(type));
     if (preferred.length) targets = preferred;
-    if (!targets.length) { add(drop, from, amount); if (isBackground(channel)) lostInBackground += amount; return; }
+    if (!targets.length) { add(drop, from, amount); if (isBackground(channel)) recordBackgroundDrop(channel, amount); return; }
     for (const to of targets) {
       add(edge, `${from}>${to}`, amount / targets.length); add(inflow, to, amount / targets.length);
       add((inflowBy[to] ??= {}), channel, amount / targets.length);
@@ -285,18 +292,18 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
     if (id === CLIENT) { for (const t of types) send(id, t, rps * mix[t]!); continue; }
     const b = byId.get(id)!, spec = catalog[b.type]!;
     const capacity = usable[id]! * capacityOf(b, catalog);
-    // The busiest Shard sets the load and latency of a building split into Shards.
-    const split = isSharded(b) ? serveShards(b, f, keys!, capacityOf(b, catalog)) : null;
-    if (split) shards[id] = split.loads;
     // Some Request Types keep a building busy longer than a normal request (an upload on an app server): they weigh by their effort.
     const demand = demandOn(id, spec, f);
-    const ok = split ? split.served : demand > capacity + 1e-9 ? (f * capacity) / demand : f;
+    // The busiest Shard sets the load and latency of a building split into Shards.
+    const split = isSharded(b) ? serveShards(b, demand, keys!, capacityOf(b, catalog)) : null;
+    if (split) shards[id] = split.loads;
+    const ok = split ? (demand > 0 ? (f * split.served) / demand : f) : demand > capacity + 1e-9 ? (f * capacity) / demand : f;
     load[id] = split ? Math.max(...split.loads) : capacity ? Math.min(1, demand / capacity) : 1;
     add(drop, id, f - ok);
     // What gets in is a share of each channel, the same share for all.
     const taken = (c: string) => { const x = inflowBy[id]?.[c] ?? 0; return x === f ? ok : (x * ok) / f; };
     if (inflowBy[id]?.[WRITE]) writesServed[id] = taken(WRITE);
-    for (const c of channels) if (isBackground(c) && inflowBy[id]?.[c]) lostInBackground += inflowBy[id]![c]! - taken(c);
+    for (const c of channels) if (isBackground(c) && inflowBy[id]?.[c]) recordBackgroundDrop(c, inflowBy[id]![c]! - taken(c));
     if (spec.pubSub) {
       // A post is answered when it enters the Topic. Every Subscription gets its own copy: the Topic releases to the Workers that
       // serve it, at their total capacity, and what they cannot take yet waits in that Subscription's Backlog (ADR-0009).
@@ -386,7 +393,7 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
           // Each post goes into its followers' feeds, unless its account has more followers than the Celebrity Limit.
           const limit = b.params.celebrityLimit ?? Infinity, c0 = feed.celebrity?.share ?? 0;
           const perPost = (1 - c0) * (feed.followers <= limit ? feed.followers : 0) + c0 * (feed.celebrity && feed.celebrity.followers <= limit ? feed.celebrity.followers : 0);
-          if (perPost > 0) send(id, FEED_WRITE + BACKGROUND, taken(c) * perPost);
+          if (perPost > 0) { feedWritesPerPost = perPost; send(id, FEED_WRITE + BACKGROUND, taken(c) * perPost); }
         }
         continue;
       }
@@ -400,8 +407,8 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
         // What an abusive client sent above the limit is turned away; what a normal client sent above it is an error (a false positive).
         if (type === ABUSIVE) rejected += over; else add(drop, id, over);
       }
-      if (spec.shortcut) { if (!isBackground(c)) answered += taken(c) * hit; send(id, out, taken(c) - taken(c) * hit); }
-      else if (spec.endsRequests) { if (!isBackground(c)) answered += taken(c); }
+      if (spec.shortcut) { if (!isBackground(c)) answered += amount * hit; send(id, out, amount - amount * hit); }
+      else if (spec.endsRequests) { if (!isBackground(c)) answered += amount; }
       else send(id, out, amount);
     }
   }
@@ -409,11 +416,22 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
   for (const b of buildings) if (specOf(b.id)?.queue && backlog[b.id] === undefined) backlog[b.id] = before.backlog[b.id] ?? 0;
   // A Message a Worker or the database could not take goes back to its queue to be delivered again: none is ever lost.
   const queueIds = Object.keys(backlog);
-  if (lostInBackground > 0 && queueIds.length) {
+  if (lostFromQueue > 0 && queueIds.length) {
     for (const id of queueIds) {
-      const back = lostInBackground / queueIds.length;
+      const back = lostFromQueue / queueIds.length;
       backlog[id]! += back * dt;
       if (release[id] !== undefined) release[id] = Math.max(0, release[id]! - back);
+    }
+  }
+  // Posts whose follower feed writes were dropped by an overloaded database were not fanned out yet: they stay owed to the Feed Subscription.
+  if (feed && lostFeedWrites > 0 && feedWritesPerPost > 0) {
+    const unstored = lostFeedWrites / feedWritesPerPost;
+    processed[feed.subscription] = Math.max(0, (processed[feed.subscription] ?? 0) - unstored);
+    const back = unstored * dt;
+    for (const key of Object.keys(partBacklog)) {
+      if (!key.endsWith(`|${feed.subscription}`)) continue;
+      const parts = partBacklog[key]!;
+      partBacklog[key] = parts.map(v => v + back / parts.length);
     }
   }
 
