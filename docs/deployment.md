@@ -2,7 +2,7 @@
 
 The game is a static site: `npm run build` writes everything to `dist/`. There is no backend (ADR-0003).
 
-Status: **not published yet.** The deploy is ready in CI; it starts after the one-time setup below.
+Status: **live at https://design.thearki.com.** Every push to `main` deploys automatically in CI after all checks pass.
 
 Decisions so far:
 - **Host: Firebase Hosting (Google Cloud)**, set up like System Defense ("Defend the Arki", `startupvsworld/system-defense`), in the Google Cloud project `design-the-arki` **without billing** (Spark plan): it cannot create charges. Chosen 2026-11-07, replacing Cloudflare Pages.

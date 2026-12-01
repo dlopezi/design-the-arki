@@ -6,7 +6,7 @@ Each level gives you requirements (throughput, p95 latency, availability) and a 
 
 **Play:** https://design.thearki.com (desktop or tablet; English and Spanish)
 
-**Status:** early access. Chapter 1 (Core) has 8 levels: Hello world, First spike, Bigger or more?, Flash sale, Popular content, A server goes down, Tight budget and Black Friday. Each level can be played in Guided, Normal, Hard or God mode.
+**Status:** early access. Five chapters (32 levels): Core, Async, Data scale, Edge, and Events and pub/sub. Each level can be played in Guided, Normal, Hard or God mode.
 
 ## Feedback
 
@@ -31,6 +31,7 @@ npm run dev
 | `npm run dev` | Start the game locally |
 | `npm run check` | Typecheck and unit tests (game rules and levels) |
 | `npm run e2e` | Browser tests with Playwright (builds and serves the game) |
+| `npm run verify` | Typecheck, unit tests and browser tests (what CI runs) |
 | `npm run build` | Static build into `dist/` |
 
 ## Project layout
@@ -38,7 +39,7 @@ npm run dev
 - `src/realtime/`: the game rules and the traffic model, pure TypeScript, no UI
 - `src/levels/`: levels as schema-validated JSON, each tested against a reference design
 - `src/catalog/`: components, technologies and costs
-- `src/ui/`: React game screen (React Flow canvas, HUD, inspector, results)
+- `src/ui/`: React screens and canvas map (C4 layers, console, inspector, Manual)
 - `src/progress/`: progress saved in `localStorage` (no backend)
 - `e2e/`: Playwright tests
 - `prototypes/`: throwaway prototypes, not part of the build

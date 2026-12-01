@@ -17,7 +17,6 @@
     "level-report": "vitest run src/levels/level-report.test.ts --reporter=verbose"
   },
   "dependencies": {
-    "@xyflow/react": "12.8.6",
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "zod": "4.6.7"
