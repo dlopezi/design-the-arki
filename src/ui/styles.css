@@ -13,6 +13,11 @@ html, body, #root { height: 100%; margin: 0; }
 body { background: radial-gradient(1200px 600px at 50% -10%, #0c1c1e 0%, var(--bg) 60%) fixed var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
 button { font: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+dialog { margin: auto; padding: 0; border: none; background: none; color: var(--fg); max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); }
+dialog:not([open]) { display: none; }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: rgba(5, 7, 12, .68); overflow: hidden; overscroll-behavior: contain; }
+.play-sizes .btn[data-locked] { opacity: .55; cursor: not-allowed; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 

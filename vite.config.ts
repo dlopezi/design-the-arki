@@ -19,5 +19,14 @@ export default defineConfig({
     },
   ],
   define: { __APP_VERSION__: JSON.stringify(version) },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react')) return 'react';
+        },
+      },
+    },
+  },
   test: { include: ['src/**/*.test.ts'], isolate: false },
 });

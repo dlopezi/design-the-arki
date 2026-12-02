@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { archiveEntries } from '../archive/archive';
 import { t } from '../i18n';
 import type { LevelDefinition } from '../levels/levels';
@@ -6,6 +6,7 @@ import { MODES } from '../levels/modes';
 import type { Progress } from '../progress/progress';
 import { artStyle, Building, buildingName } from './componentArt';
 import { catalog } from '../catalog/catalog';
+import { ModalDialog } from './modalDialog';
 import { levelsHref, MANUAL_TABS, manualHref, type ManualTab } from './routes';
 
 type Props = {
@@ -170,19 +171,26 @@ export function Manual({ levels, progress, tab: initialTab, briefing = false, on
   const m = t.manual, a = t.archive;
   const [tab, setTab] = useState<ManualTab>(initialTab ?? (briefing ? 'buildings' : 'howto'));
   const titleId = useId();
+  const baseId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   useEffect(() => { setTab(initialTab ?? (briefing ? 'buildings' : 'howto')); }, [initialTab, briefing]);
-  useEffect(() => {
-    if (!onClose) return;
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEffect(() => { if (onClose) closeRef.current?.focus(); }, [onClose]);
   const choose = (next: ManualTab) => {
     setTab(next);
     // On the page the address follows the tab, so a section can be linked and reloaded.
     if (!onClose && !briefing) history.replaceState(null, '', manualHref(next));
+  };
+  const onTabKey = (e: ReactKeyboardEvent, index: number) => {
+    const next = e.key === 'ArrowRight' ? (index + 1) % MANUAL_TABS.length
+      : e.key === 'ArrowLeft' ? (index - 1 + MANUAL_TABS.length) % MANUAL_TABS.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? MANUAL_TABS.length - 1
+      : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    choose(MANUAL_TABS[next]!);
+    tabRefs.current[next]?.focus();
   };
   const firstLevel = levels[0];
 
@@ -194,11 +202,13 @@ export function Manual({ levels, progress, tab: initialTab, briefing = false, on
         <p>{briefing ? a.briefingIntro : m.intro}</p>
       </header>
       <div className="manual-tabs" role="tablist" aria-label={m.tabsLabel}>
-        {MANUAL_TABS.map(k => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => choose(k)}>{m.tabs[k]}</button>
+        {MANUAL_TABS.map((k, i) => (
+          <button key={k} ref={el => { tabRefs.current[i] = el; }} id={`${baseId}-tab-${k}`} role="tab"
+            aria-selected={tab === k} aria-controls={`${baseId}-panel`} tabIndex={tab === k ? 0 : -1}
+            onClick={() => choose(k)} onKeyDown={e => onTabKey(e, i)}>{m.tabs[k]}</button>
         ))}
       </div>
-      <div role="tabpanel" aria-label={m.tabs[tab]}>
+      <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`}>
         {tab === 'howto' ? <HowTo /> : tab === 'buildings' ? <Buildings levels={levels} progress={progress} briefing={briefing} /> : <Concepts />}
       </div>
     </>
@@ -206,12 +216,10 @@ export function Manual({ levels, progress, tab: initialTab, briefing = false, on
 
   if (onClose) {
     return (
-      <div className="backdrop manual-backdrop" onClick={onClose}>
-        <div className="manual manual-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={e => e.stopPropagation()}>
-          <button ref={closeRef} className="btn manual-close" onClick={onClose}>✕ {m.close}</button>
-          {body}
-        </div>
-      </div>
+      <ModalDialog className="manual manual-dialog" labelledBy={titleId} onClose={onClose} trapKeys>
+        <button ref={closeRef} className="btn manual-close" onClick={onClose}>✕ {m.close}</button>
+        {body}
+      </ModalDialog>
     );
   }
   return (
