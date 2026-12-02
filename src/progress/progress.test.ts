@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Design } from '../catalog/types';
-import { playMode, withMode, withPass, type Progress } from './progress';
+import { loadProgress, playMode, withMode, withPass, type Progress } from './progress';
 
 const empty: Progress = { version: 1, levels: {} };
 const small: Design = { components: [{ id: 'api', type: 'appServer' }], connections: [['client', 'api']] };
@@ -28,5 +28,18 @@ describe('the chosen difficulty', () => {
     const done: Progress = { ...empty, tutorialDone: true };
     expect(playMode(done)).toBeNull();
     expect(playMode(withMode(done, 'hard'))).toBe('hard');
+  });
+
+  it('drops an unknown mode stored in localStorage instead of returning it', () => {
+    const orig = globalThis.localStorage;
+    try {
+      const store = new Map<string, string>([['design-the-arki:progress', JSON.stringify({ version: 1, tutorialDone: true, mode: 'broken', levels: {} })]]);
+      Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => store.get(k) ?? null }, configurable: true });
+      const loaded = loadProgress();
+      expect(loaded.mode).toBeUndefined();
+      expect(playMode(loaded)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { value: orig, configurable: true });
+    }
   });
 });

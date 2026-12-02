@@ -78,7 +78,10 @@ function eventText(g: GameState, e: GameEvent, rps: number): string {
     case 'resized': return ev.resized(name);
     case 'linked': return ev.linked(nameOf(g, e.from), nameOf(g, e.to));
     case 'unlinked': return ev.unlinked(nameOf(g, e.from), nameOf(g, e.to));
-    case 'refused': return ev.refused(t.rt.refusal[e.reason ?? ''] ?? '');
+    case 'refused': {
+      const reason = t.rt.refusal[e.reason ?? ''] ?? '';
+      return e.from ? ev.refused(reason) : reason ? `${reason[0]!.toUpperCase()}${reason.slice(1)}.` : '';
+    }
     case 'won': return ev.won;
     case 'lost': return ev.lost[e.reason ?? 'reputation'] ?? '';
   }
@@ -112,7 +115,7 @@ function Spark({ values, max, color, limit }: { values: number[]; max: number; c
 
 /** The real-time game screen: a map of your base in C4 layers, the console below, and one wave of users (ADR-0005). */
 /** What covers the map and stops the clock: the briefing before the build phase, the mission again, or the manual. */
-type Overlay = 'start' | 'menu' | 'mission' | 'manual' | 'feedback' | null;
+type Overlay = 'start' | 'menu' | 'briefing' | 'manual' | 'feedback' | null;
 
 export function PlayScreen({ level, number, mode, newTypes, nextHref, levels, progress, onPassed, tutorial: tutorialAtStart, onTutorialDone }: Props) {
   const fresh = useCallback(() => createGame(level, startingDesign(level, mode)), [level, mode]);
@@ -145,9 +148,9 @@ export function PlayScreen({ level, number, mode, newTypes, nextHref, levels, pr
   const menuRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   useEffect(() => {
-    if (overlay === 'start' || overlay === 'mission') startRef.current?.focus();
-    if (overlay !== 'menu') return;
-    menuRef.current?.focus();
+    if (overlay === 'start' || overlay === 'briefing') startRef.current?.focus();
+    if (overlay === 'menu') menuRef.current?.focus();
+    if (overlay !== 'menu' && overlay !== 'briefing') return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOverlay(null); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -244,7 +247,7 @@ export function PlayScreen({ level, number, mode, newTypes, nextHref, levels, pr
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || document.querySelector('.play-screen [role="dialog"]')) return;
+      if (target.closest('input, textarea, select, [contenteditable="true"], dialog, [role="dialog"]') || document.querySelector('.play-screen :is(dialog[open], [role="dialog"])')) return;
       const index = Number(e.key) - 1;
       if (Number.isInteger(index) && level.allowedComponents[index]) { doBuild(level.allowedComponents[index]!); e.preventDefault(); }
       else if (e.code === 'Space' && !target.closest('button')) { setPaused(p => !p); e.preventDefault(); }
@@ -580,7 +583,8 @@ export function PlayScreen({ level, number, mode, newTypes, nextHref, levels, pr
         <fieldset className="play-sizes" aria-label={i.shardKey}>
           <legend className="muted">{i.shardKey}{!building && <> · {i.shardKeyLocked}</>}</legend>
           {shardKeys.map(key => (
-            <button key={key} className={`btn ${key === shardKey ? 'on' : ''}`} aria-pressed={key === shardKey} disabled={key === shardKey}
+            <button key={key} className={`btn ${key === shardKey ? 'on' : ''}`} aria-pressed={key === shardKey}
+              disabled={key === shardKey} data-locked={!building || undefined}
               onClick={() => setGame(g => setShardKey(g, b.id, key, level))}>{t.shardKeyNames[key] ?? key}</button>
           ))}
         </fieldset>
@@ -838,9 +842,9 @@ export function PlayScreen({ level, number, mode, newTypes, nextHref, levels, pr
         </section>
       </footer>
 
-      {(overlay === 'start' || overlay === 'mission') && !over && (
-        <div className="backdrop play-briefing-backdrop">
-          <div className="report play-briefing" role="dialog" aria-modal="true" aria-labelledby={briefId}>
+      {(overlay === 'start' || overlay === 'briefing') && !over && (
+        <div className="backdrop play-briefing-backdrop" onClick={overlay === 'briefing' ? () => setOverlay(null) : undefined}>
+          <div className="report play-briefing" role="dialog" aria-modal="true" aria-labelledby={briefId} onClick={e => e.stopPropagation()}>
             <span className="console-label">{t.rt.briefing.eyebrow(number, t.modes[mode].name)}</span>
             <h2 id={briefId}>{level.title}</h2>
             <p>{level.brief}</p>
@@ -877,7 +881,7 @@ export function PlayScreen({ level, number, mode, newTypes, nextHref, levels, pr
             <p className="muted">{level.title}</p>
             <nav className="play-menu-list" aria-label={t.rt.menu.open}>
               <button ref={menuRef} className="primary-link play-start" onClick={() => setOverlay(null)}>{t.rt.briefing.resume}</button>
-              {!over && <button className="secondary" onClick={() => setOverlay('mission')}>{t.rt.menu.mission}</button>}
+              {!over && <button className="secondary" onClick={() => setOverlay('briefing')}>{t.rt.menu.mission}</button>}
               <button className="secondary" onClick={() => setOverlay('manual')}>{t.rt.menu.manual}</button>
               <button className="secondary" onClick={() => setOverlay('feedback')}>{t.rt.menu.feedback}</button>
               <button className="secondary" onClick={() => { restart(); setOverlay(null); }}>{t.rt.menu.restart}</button>
