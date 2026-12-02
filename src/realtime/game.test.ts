@@ -1380,7 +1380,7 @@ describe('once a level is won or lost, the design and money no longer change', (
       allowedComponents: ['appServer', 'cache', 'database'],
       componentOptions: {},
       requirements: { p95Ms: 300, maxErrorRate: 0.01 },
-      play: { startMoney: 200, wave: { rps: 100, lengthS: 10 }, starMoney: [150, 220] },
+      play: { startMoney: 200, wave: { rps: 100, lengthS: 10 }, starMoney: [150, 220], shardKeys: { userId: [0.5, 0.5] } },
     };
     const won = runToEnd(callNow(createGame(simple, {
       components: [{ id: 'api', type: 'appServer' }, { id: 'c', type: 'cache' }, { id: 'db', type: 'database' }],
@@ -1393,5 +1393,6 @@ describe('once a level is won or lost, the design and money no longer change', (
     expect(connect(won, 'api', 'db')).toBe(won);
     expect(rewire(won)).toBe(won);
     expect(setTtl(won, 'c', 120)).toBe(won);
+    expect(setShardKey(won, 'db', 'userId', simple)).toBe(won);
   });
 });

@@ -201,7 +201,7 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
   let published = 0;
   const processed: Record<string, number> = {};
   const subRelease: Record<string, number> = {}, subCapacity: Record<string, number> = {};
-  const partitionLoads: Record<string, number[]> = {}, partBacklog: Record<string, number[]> = {};
+  const partitionLoads: Record<string, number[]> = {}, partBacklog: Record<string, number[]> = {}, partReleased: Record<string, number[]> = {};
   const subBefore = (sub: string) => before.subBacklog[sub] ?? 0;
   /** Requests dropped that were already answered by a queue or Topic: they are not the users' errors. */
   let lostInBackground = 0, lostFromQueue = 0, lostFeedWrites = 0, feedWritesPerPost = 0;
@@ -344,6 +344,7 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
         if (!working.length) shares.forEach((share, p) => { if (share > 0 && ok > 0) loads[p] = 1; });
         const after = shares.map((share, p) => Math.max(0, waitingIn[p]! + (share * ok - releasedIn[p]!) * dt));
         partBacklog[`${id}|${sub}`] = after;
+        partReleased[`${id}|${sub}`] = releasedIn;
         subRelease[sub] = releasedIn.reduce((a, v) => a + v, 0);
         // The rate for the Consumer Lag: so that the Backlog over it is the time the slowest instance needs to empty its Partitions, and with
         // nothing waiting, the throughput at which the busiest instance is full.
@@ -430,8 +431,9 @@ export function solve(base: Base, traffic: Traffic, carried: Partial<Carried> = 
     const back = unstored * dt;
     for (const key of Object.keys(partBacklog)) {
       if (!key.endsWith(`|${feed.subscription}`)) continue;
-      const parts = partBacklog[key]!;
-      partBacklog[key] = parts.map(v => v + back / parts.length);
+      const parts = partBacklog[key]!, rel = partReleased[key] ?? [];
+      const sumRel = rel.reduce((a, v) => a + v, 0);
+      partBacklog[key] = parts.map((v, p) => v + (sumRel > 0 ? (back * (rel[p] ?? 0)) / sumRel : back / parts.length));
     }
   }
 

@@ -391,7 +391,7 @@ export function resize(s: GameState, id: string, size: string, catalog: Catalog 
  * so once the wave has started the key is locked.
  */
 export function setShardKey(s: GameState, id: string, key: string, level: GameLevel): GameState {
-  if (!level.play.shardKeys?.[key] || !s.buildings.some(b => b.id === id)) return s;
+  if (isOver(s) || !level.play.shardKeys?.[key] || !s.buildings.some(b => b.id === id)) return s;
   if (s.phase !== 'build') return { ...s, events: log(s, { kind: 'refused', reason: 'shardKeyLocked' }) };
   return { ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, shardKey: key } } : b)) };
 }
@@ -400,7 +400,7 @@ export function setShardKey(s: GameState, id: string, key: string, level: GameLe
  * starts again from a new place in the Topic, so once the wave has started it is locked (ADR-0009).
  */
 export function setSubscription(s: GameState, id: string, subscription: string, level: GameLevel): GameState {
-  if (!level.play.subscriptions?.[subscription] || !s.buildings.some(b => b.id === id && defaultCatalog[b.type]?.subscribes)) return s;
+  if (isOver(s) || !level.play.subscriptions?.[subscription] || !s.buildings.some(b => b.id === id && defaultCatalog[b.type]?.subscribes)) return s;
   if (s.phase !== 'build') return { ...s, events: log(s, { kind: 'refused', reason: 'subscriptionLocked' }) };
   return { ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, subscription } } : b)) };
 }
@@ -411,6 +411,7 @@ export const maxPartitions = (level: Pick<GameLevel, 'componentOptions'>) => lev
  * so teams plan them before going live (ADR-0009). Each Partition costs a little every month.
  */
 export function setPartitions(s: GameState, id: string, partitions: number, level: GameLevel): GameState {
+  if (isOver(s)) return s;
   const b = s.buildings.find(x => x.id === id);
   if (!b || !defaultCatalog[b.type]?.partitions || partitions < 1 || partitions > maxPartitions(level)) return s;
   if (s.phase !== 'build') return { ...s, events: log(s, { kind: 'refused', reason: 'partitionsLocked' }) };
@@ -418,7 +419,7 @@ export function setPartitions(s: GameState, id: string, partitions: number, leve
 }
 /** Picks the Partition Key of a Topic. Only in the build phase, like the Shard Key: changing it moves posts to other Partitions. */
 export function setPartitionKey(s: GameState, id: string, key: string, level: GameLevel): GameState {
-  if (!level.play.partitionKeys?.[key] || !s.buildings.some(b => b.id === id && defaultCatalog[b.type]?.partitions)) return s;
+  if (isOver(s) || !level.play.partitionKeys?.[key] || !s.buildings.some(b => b.id === id && defaultCatalog[b.type]?.partitions)) return s;
   if (s.phase !== 'build') return { ...s, events: log(s, { kind: 'refused', reason: 'partitionKeyLocked' }) };
   return { ...s, buildings: s.buildings.map(b => (b.id === id ? { ...b, params: { ...b.params, partitionKey: key } } : b)) };
 }

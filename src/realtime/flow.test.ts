@@ -203,13 +203,15 @@ describe('the Hot Shard among the Shards of a building', () => {
     expect(buildingFlow.fanOutOnWrite).toBe(false);
     expect(buildingFlow.feedReadCost).toBe(20);
 
-    // Once serving, flooded feed writes stay owed to the Feed Subscription instead of entering an unrelated Message Queue.
+    // Once serving, flooded feed writes stay owed to the Feed Subscription (and the Partitions that released them) instead of entering an unrelated Message Queue.
     const flooded = solve(
-      { buildings: [b('api', 'appServer'), b('db', 'database'), b('q', 'messageQueue'), b('t', 'topic', 1, { partitions: 3 }), b('wf', 'worker', 3, { subscription: 'feed' })],
+      { buildings: [b('api', 'appServer'), b('db', 'database'), b('q', 'messageQueue'), b('t', 'topic', 1, { partitions: 2, partitionKey: 'skewed' }), b('wf', 'worker', 2, { subscription: 'feed' })],
         links: [link('client', 'api'), link('api', 'db'), link('api', 't'), link('t', 'wf'), link('wf', 'db')] },
-      { rps: 10, mix: { post: 1 }, subscriptions: ['feed'], feed: { subscription: 'feed', followers: 100, follows: 20 } },
+      { rps: 10, mix: { post: 1 }, subscriptions: ['feed'], partitionKeys: { skewed: [0.9, 0.1] }, feed: { subscription: 'feed', followers: 100, follows: 20 } },
     );
     expect(flooded.carried.backlog.q ?? 0).toBe(0);
-    expect(flooded.carried.subBacklog.feed).toBeGreaterThan(5);
+    expect(flooded.carried.subBacklog.feed).toBeCloseTo(6);
+    expect(flooded.carried.partBacklog['t|feed']![0]!).toBeCloseTo(5.8);
+    expect(flooded.carried.partBacklog['t|feed']![1]!).toBeCloseTo(0.2);
   });
 });
