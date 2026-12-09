@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { deviceInfo, MAX_LENGTH, sendFeedback, type FeedbackContext, type SendResult } from '../feedback/feedback';
 import { lang, t } from '../i18n';
+import { ModalDialog } from './modalDialog';
 
 /** Game data for the email; version, language and device are added here. */
 export type FeedbackGameInfo = Pick<FeedbackContext, 'level' | 'mode' | 'result'>;
@@ -31,12 +32,7 @@ export function FeedbackDialog({ info, onClose }: { info: FeedbackGameInfo; onCl
   const [status, setStatus] = useState<SendResult | null>(null);
   const sent = status === 'sent';
 
-  useEffect(() => {
-    textRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEffect(() => { textRef.current?.focus(); }, []);
   useEffect(() => { if (sent) closeRef.current?.focus(); }, [sent]);
 
   const submit = async (e: FormEvent) => {
@@ -51,33 +47,29 @@ export function FeedbackDialog({ info, onClose }: { info: FeedbackGameInfo; onCl
   };
 
   return (
-    <div className="title-backdrop" onClick={onClose}>
-      {/* Keys typed here never reach the game's shortcuts (Delete, 1-4, Enter). */}
-      <div className="title-dialog title-panel feedback" role="dialog" aria-modal="true" aria-labelledby={titleId}
-        onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key !== 'Escape') e.stopPropagation(); }}>
-        <h2 id={titleId}>{f.title}</h2>
-        {sent ? (
-          <>
-            <p className="feedback-status ok" role="status">{statusText('sent')}</p>
-            <button ref={closeRef} className="title-close" onClick={onClose}>{t.manual.close}</button>
-          </>
-        ) : (
-          <form className="feedback-form" noValidate onSubmit={submit}>
-            <p className="feedback-intro">{f.intro}</p>
-            <textarea ref={textRef} rows={5} maxLength={MAX_LENGTH} aria-label={f.label} placeholder={f.placeholder} value={text}
-              onChange={e => { draft = e.target.value; setText(e.target.value); setStatus(null); }} />
-            <input className="feedback-trap" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={trap} onChange={e => setTrap(e.target.value)} />
-            <p className="feedback-note">{f.note}</p>
-            {status && <p className="feedback-status warn" role="status">{statusText(status)}</p>}
-            <div className="feedback-foot">
-              <span className="feedback-count">{text.length}/{MAX_LENGTH}</span>
-              <button type="button" className="link-button" onClick={onClose}>{t.levelSelect.cancel}</button>
-              <button type="submit" className="title-close" disabled={sending}>{sending ? f.sending : f.send}</button>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
+    <ModalDialog className="title-dialog title-panel feedback" labelledBy={titleId} onClose={onClose} trapKeys>
+      <h2 id={titleId}>{f.title}</h2>
+      {sent ? (
+        <>
+          <p className="feedback-status ok" role="status">{statusText('sent')}</p>
+          <button ref={closeRef} className="title-close" onClick={onClose}>{t.manual.close}</button>
+        </>
+      ) : (
+        <form className="feedback-form" noValidate onSubmit={submit}>
+          <p className="feedback-intro">{f.intro}</p>
+          <textarea ref={textRef} rows={5} maxLength={MAX_LENGTH} aria-label={f.label} placeholder={f.placeholder} value={text}
+            onChange={e => { draft = e.target.value; setText(e.target.value); setStatus(null); }} />
+          <input className="feedback-trap" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={trap} onChange={e => setTrap(e.target.value)} />
+          <p className="feedback-note">{f.note}</p>
+          {status && <p className="feedback-status warn" role="status">{statusText(status)}</p>}
+          <div className="feedback-foot">
+            <span className="feedback-count">{text.length}/{MAX_LENGTH}</span>
+            <button type="button" className="link-button" onClick={onClose}>{t.levelSelect.cancel}</button>
+            <button type="submit" className="title-close" disabled={sending}>{sending ? f.sending : f.send}</button>
+          </div>
+        </form>
+      )}
+    </ModalDialog>
   );
 }
 

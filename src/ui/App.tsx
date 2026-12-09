@@ -49,6 +49,17 @@ export function App() {
   const level = levels.find(l => l.id === route.levelId);
   const locked = !!level && !isUnlocked(ids, level.id, progress);
   useEffect(() => {
+    const base = t.levelSelect.title;
+    const page = level && !locked ? level.title
+      : route.levelId === MANUAL_HASH || route.levelId === ARCHIVE_HASH ? t.manual.title
+      : route.levelId === BRIEFING_HASH ? t.archive.briefingTitle
+      : route.levelId === OPTIONS_HASH ? t.options.title
+      : route.levelId === MODE_HASH ? t.modes.title
+      : route.levelId === LEVELS_HASH ? t.levelSelect.campaign
+      : '';
+    document.title = page ? `${page} · ${base}` : base;
+  }, [level, locked, route.levelId]);
+  useEffect(() => {
     if (level && locked) {
       setNotice(t.levelSelect.lockedNotice(level.title));
       history.replaceState(null, '', `${location.pathname}${levelsHref}`);

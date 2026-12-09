@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Design } from '../engine/types';
-import { BUILD_PHASE_S, PASSIVE_INCOME, build, callNow, connect, createGame, demolish, disconnect, resize, run, setShardKey, starsOf, toDesign, type GameLevel, type GameState } from './game';
+import type { Design } from '../catalog/types';
+import { hotShardOf } from './flow';
+import { BUILD_PHASE_S, PASSIVE_INCOME, build, callNow, connect, contentAge, createGame, setCelebrityLimit, setClientLimit, setPartitionKey, setPartitions, setSubscription, upkeepPerS, runToEnd, buildProblem, demolish, disconnect, resize, rewire, run, setShardKey, setTtl, starsOf, toDesign, type GameLevel, type GameState } from './game';
 
 const level: GameLevel = {
   allowedComponents: ['loadBalancer', 'appServer', 'cache', 'database'],
@@ -653,5 +654,745 @@ describe('data scale: Replication Lag grows while writes are higher than a Read 
     const behind = play(withReplica('small'), 15);
     const calmer: GameLevel = { ...lagLevel, play: { ...lagLevel.play, wave: { ...lagLevel.play.wave, mix: { read: 0.95, write: 0.05 } } } };
     expect(lagOf(run(behind, 15, calmer))).toBeLessThan(lagOf(behind));
+  });
+});
+
+describe('edge: the CDN answers a share of the downloads in front of Object Storage', () => {
+  const cdnLevel = (mix: Record<string, number>): GameLevel => ({
+    allowedComponents: ['cdn', 'loadBalancer', 'appServer', 'database', 'objectStorage'],
+    componentOptions: { appServer: { maxInstances: 4 }, cdn: { limits: { ttlS: 120 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 800, wave: { rps: 400, lengthS: 30, mix }, starMoney: [100, 200] },
+  });
+  const base = [{ id: 'lb', type: 'loadBalancer' }, { id: 'api', type: 'appServer', params: { instances: 2 } }, { id: 'db', type: 'database' }, { id: 'files', type: 'objectStorage' }];
+  const design = (withCdn: boolean, users: boolean): Design => ({
+    components: withCdn ? [...base, { id: 'cdn', type: 'cdn' }] : base,
+    connections: [['client', 'lb'], ['lb', 'api'], ['api', 'db'], ['api', 'files'], ...(withCdn ? [['cdn', 'files']] : []), ...(users ? [['client', 'cdn']] : [])] as [string, string][],
+  });
+  const play = (l: GameLevel, d: Design, seconds = 5) => run(callNow(createGame(l, d)), seconds, l);
+  const mix = { watch: 0.3, download: 0.7 };
+
+  it('Object Storage cannot send out a viral video on its own: the downloads that pass its limit are errors', () => {
+    const l = cdnLevel(mix);
+    const s = play(l, design(false, false));
+    expect(s.flow!.errors).toBeGreaterThan(0.1);
+    expect(s.flow!.drop.files).toBeGreaterThan(0);
+  });
+
+  it('a CDN in front answers a share of the downloads, so only the rest reaches Object Storage', () => {
+    const l = cdnLevel(mix);
+    const s = play(l, design(true, true));
+    expect(s.flow!.errors).toBe(0);
+    expect(s.flow!.inflow.cdn).toBeCloseTo(280); // every download goes to the CDN, none through the app servers
+    expect(s.flow!.inflow.files).toBeCloseTo(280 * 0.25); // the default TTL of 60 s answers 75 %
+  });
+
+  it('a longer TTL answers more downloads and a shorter one lets more through to Object Storage', () => {
+    const l = cdnLevel(mix);
+    const reach = (ttlS: number) => run(setTtl(callNow(createGame(l, design(true, true))), 'cdn', ttlS), 3, l).flow!.inflow.files!;
+    expect(reach(120)).toBeLessThan(reach(60));
+    expect(reach(60)).toBeLessThan(reach(5));
+  });
+
+  it('a CDN with no connection to Object Storage drops what it does not answer', () => {
+    const l = cdnLevel(mix);
+    const d = design(true, true);
+    const s = play(l, { ...d, connections: d.connections.filter(([a, b]) => !(a === 'cdn' && b === 'files')) });
+    expect(s.flow!.drop.cdn).toBeGreaterThan(0);
+    expect(s.flow!.errors).toBeGreaterThan(0.1);
+  });
+
+  it('the users cannot connect to the CDN in a level with no downloads: it takes downloads only', () => {
+    const l = cdnLevel({ watch: 1 });
+    const s = createGame(l, design(true, false));
+    const refused = connect(s, 'client', 'cdn');
+    expect(refused.links).toBe(s.links);
+    expect(refused.events.at(-1)).toMatchObject({ kind: 'refused', reason: 'downloadsOnly' });
+    expect(named(connect(createGame(cdnLevel(mix), design(true, false)), 'client', 'cdn'))).toContain('client>cdn');
+  });
+
+  it('the users can reach the CDN, Object Storage and the load balancer at once: a direct entrance does not replace another', () => {
+    const l = cdnLevel({ watch: 0.4, upload: 0.2, download: 0.4 });
+    let s = createGame(l, design(true, false));
+    s = connect(connect(s, 'client', 'files'), 'client', 'cdn');
+    expect(named(s).filter(x => x.startsWith('client>')).sort()).toEqual(['client>cdn', 'client>loadBalancer', 'client>objectStorage']);
+  });
+
+  it('a new CDN connects itself to the users and to Object Storage, in any order, and a new Object Storage goes behind an existing CDN', () => {
+    const l = cdnLevel(mix);
+    const built = (order: string[]) => named(order.reduce((acc, type) => build(acc, type, l), createGame(l, empty))).sort();
+    expect(built(['objectStorage', 'cdn'])).toEqual(['cdn>objectStorage', 'client>cdn']);
+    expect(built(['cdn', 'objectStorage'])).toEqual(['cdn>objectStorage', 'client>cdn']);
+  });
+
+  it('chapters 2 and 3 uploads stay far under the limit of Object Storage', () => {
+    const l = cdnLevel({ watch: 0.3, upload: 0.7 });
+    const d = design(false, false);
+    const s = play(l, { ...d, connections: [...d.connections, ['client', 'files']] });
+    expect(s.flow!.errors).toBe(0);
+    expect(s.flow!.load.files ?? 0).toBeLessThan(0.1);
+  });
+});
+
+describe('edge: a freshness limit caps how long a CDN may keep a copy', () => {
+  const freshLevel: GameLevel = {
+    allowedComponents: ['cdn', 'loadBalancer', 'appServer', 'database', 'objectStorage'],
+    componentOptions: { appServer: { maxInstances: 4 }, cdn: { limits: { ttlS: 300 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01, maxStaleS: 50 },
+    play: { startMoney: 800, wave: { rps: 600, lengthS: 30, mix: { watch: 0.15, download: 0.85 } }, starMoney: [100, 200] },
+  };
+  const withTtl = (ttlS: number): Design => ({
+    components: [{ id: 'lb', type: 'loadBalancer' }, { id: 'api', type: 'appServer', params: { instances: 2 } }, { id: 'db', type: 'database' },
+      { id: 'files', type: 'objectStorage' }, { id: 'cdn', type: 'cdn', params: { ttlS } }],
+    connections: [['client', 'lb'], ['lb', 'api'], ['api', 'db'], ['cdn', 'files'], ['client', 'cdn']],
+  });
+  const play = (ttlS: number, seconds: number) => run(callNow(createGame(freshLevel, withTtl(ttlS))), seconds, freshLevel);
+
+  it('content age is the longest TTL of a CDN, and 0 with no CDN', () => {
+    expect(contentAge(createGame(freshLevel, withTtl(40)))).toBe(40);
+    expect(contentAge(createGame(freshLevel, { components: [{ id: 'db', type: 'database' }], connections: [] }))).toBe(0);
+    expect(contentAge(createGame(freshLevel, { components: [{ id: 'c', type: 'cache', params: { ttlS: 90 } }], connections: [] }))).toBe(0); // a cache is not a CDN
+  });
+
+  it('a TTL over the limit costs reputation (old content), though every download is answered', () => {
+    const s = play(120, 15);
+    expect(s.flow!.errors).toBe(0);
+    expect(s.reputation).toBeLessThan(100);
+  });
+
+  it('a TTL at or under the limit, and long enough to protect Object Storage, keeps the reputation', () => {
+    const s = play(40, 15);
+    expect(s.flow!.errors).toBe(0);
+    expect(s.reputation).toBe(100);
+  });
+
+  it('a TTL that is too short lets too many downloads reach Object Storage, which fails', () => {
+    const s = play(10, 5);
+    expect(s.flow!.drop.files).toBeGreaterThan(0);
+    expect(s.flow!.errors).toBeGreaterThan(0.01);
+  });
+});
+
+describe('edge: the API Gateway turns invalid requests away before the app servers see them', () => {
+  const gatewayLevel: GameLevel = {
+    allowedComponents: ['apiGateway', 'loadBalancer', 'appServer', 'database'],
+    componentOptions: { appServer: { maxInstances: 2 } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 800, wave: { rps: 600, lengthS: 30, mix: { watch: 0.4, invalid: 0.6 } }, starMoney: [100, 200] },
+  };
+  const parts = [{ id: 'lb', type: 'loadBalancer' }, { id: 'api', type: 'appServer', params: { instances: 2 } }, { id: 'db', type: 'database' }];
+  const open: Design = { components: parts, connections: [['client', 'lb'], ['lb', 'api'], ['api', 'db']] };
+  const doored: Design = { components: [...parts, { id: 'gw', type: 'apiGateway' }], connections: [['client', 'gw'], ['gw', 'lb'], ['lb', 'api'], ['api', 'db']] };
+  const play = (d: Design, mix = gatewayLevel.play.wave.mix, seconds = 5, rps = 600) => {
+    const l = { ...gatewayLevel, play: { ...gatewayLevel.play, wave: { ...gatewayLevel.play.wave, mix, rps } } };
+    return run(callNow(createGame(l, d)), seconds, l);
+  };
+
+  it('without a gateway the app servers read every invalid request first, and the junk uses the capacity real users need', () => {
+    const s = play(open);
+    expect(s.flow!.inflow.api).toBeCloseTo(600);
+    expect(s.flow!.errors).toBeGreaterThan(0.1);
+  });
+
+  it('with a gateway the app servers see only the valid requests', () => {
+    const s = play(doored);
+    expect(s.flow!.inflow.api).toBeCloseTo(240);
+    expect(s.flow!.errors).toBe(0);
+  });
+
+  it('a request turned away is neither answered nor an error, and the gateway counts it', () => {
+    const s = play(doored);
+    expect(s.flow!.rejected).toBeCloseTo(360);
+    expect(s.flow!.answered).toBeCloseTo(240);
+    expect(s.flow!.errors).toBe(0);
+  });
+
+  it('an app server also turns invalid requests away: they are not errors, only a use of its capacity', () => {
+    const s = play(open, { watch: 0.7, invalid: 0.3 }, 5, 300);
+    expect(s.flow!.rejected).toBeCloseTo(90);
+    expect(s.flow!.errors).toBe(0);
+  });
+
+  it('a gateway with nothing behind it drops the valid requests', () => {
+    const s = play({ ...doored, connections: [['client', 'gw'], ['lb', 'api'], ['api', 'db']] });
+    expect(s.flow!.errors).toBeCloseTo(0.4);
+    expect(s.flow!.drop.gw).toBeGreaterThan(0);
+  });
+
+  it('a new gateway takes the users and connects to the load balancer, in any order', () => {
+    const built = (order: string[]) => named(order.reduce((acc, type) => build(acc, type, gatewayLevel), createGame(gatewayLevel, empty))).sort();
+    const wired = ['apiGateway>loadBalancer', 'appServer>database', 'client>apiGateway', 'loadBalancer>appServer'];
+    expect(built(['loadBalancer', 'appServer', 'database', 'apiGateway'])).toEqual(wired);
+    expect(built(['apiGateway', 'loadBalancer', 'appServer', 'database'])).toEqual(wired);
+    expect(built(['apiGateway', 'appServer', 'database'])).toEqual(['apiGateway>appServer', 'appServer>database', 'client>apiGateway']);
+  });
+
+  it('connecting the users to the gateway replaces their old way in', () => {
+    const s = connect(createGame(gatewayLevel, { ...doored, connections: [['client', 'lb'], ['gw', 'lb'], ['lb', 'api'], ['api', 'db']] }), 'client', 'gw');
+    expect(named(s).filter(x => x.startsWith('client>'))).toEqual(['client>apiGateway']);
+  });
+});
+
+describe('edge: the Client Limit stops abusive clients without refusing normal ones', () => {
+  // 30 normal clients send 8 requests a second each (240); 4 abusive clients send 90 each (360).
+  const limitLevel: GameLevel = {
+    allowedComponents: ['apiGateway', 'loadBalancer', 'appServer', 'database'],
+    componentOptions: { appServer: { maxInstances: 2 }, apiGateway: { limits: { limitRps: 100 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 800, wave: { rps: 600, lengthS: 30, mix: { watch: 0.4, abusive: 0.6 } }, clients: { watch: 30, abusive: 4 }, starMoney: [100, 200] },
+  };
+  const withLimit = (limitRps: number): Design => ({
+    components: [{ id: 'lb', type: 'loadBalancer' }, { id: 'api', type: 'appServer', params: { instances: 2 } }, { id: 'db', type: 'database' }, { id: 'gw', type: 'apiGateway', params: { limitRps } }],
+    connections: [['client', 'gw'], ['gw', 'lb'], ['lb', 'api'], ['api', 'db']],
+  });
+  const play = (limitRps: number, seconds = 5) => run(callNow(createGame(limitLevel, withLimit(limitRps))), seconds, limitLevel);
+
+  it('a limit above what the abusive clients send changes nothing: they fill the app servers', () => {
+    expect(play(100).flow!.errors).toBeGreaterThan(0.1);
+  });
+
+  it('a limit between the two keeps the normal clients and turns the abusive ones away above it', () => {
+    const s = play(10);
+    expect(s.flow!.errors).toBe(0);
+    expect(s.flow!.inflow.api).toBeCloseTo(240 + 4 * 10);
+    expect(s.flow!.rejected).toBeCloseTo(360 - 4 * 10); // not errors
+    expect(s.reputation).toBe(100);
+  });
+
+  it('a limit under what a normal client sends refuses normal clients too, and those refusals are errors', () => {
+    const s = play(5);
+    expect(s.flow!.errors).toBeCloseTo((8 - 5) * 30 / 600); // 90 of 600 requests
+    expect(s.flow!.drop.gw).toBeGreaterThan(0);
+  });
+
+  it('only some limits win: too low and too high both fail', () => {
+    const wins = [5, 10, 15, 20, 25, 30, 35, 40].filter(l => { const s = play(l, 15); return s.flow!.errors <= 0.01 && s.reputation === 100; });
+    expect(wins).toEqual([10, 15, 20]);
+  });
+
+  it('the Client Limit is changed in the inspector: free, immediate, and saved with the design', () => {
+    const s = setClientLimit(createGame(limitLevel, withLimit(40)), 'gw', 15);
+    expect(s.buildings.find(b => b.id === 'gw')!.params.limitRps).toBe(15);
+    expect(toDesign(s).components.find(c => c.id === 'gw')!.params).toMatchObject({ limitRps: 15 });
+  });
+
+  it('a level with no counted clients ignores the limit', () => {
+    const l: GameLevel = { ...limitLevel, play: { ...limitLevel.play, clients: undefined, wave: { rps: 300, lengthS: 30, mix: { watch: 1 } } } };
+    expect(run(callNow(createGame(l, withLimit(1))), 5, l).flow!.errors).toBe(0);
+  });
+});
+
+describe('edge: a standby Region, the DNS and a Region that falls', () => {
+  const regionLevel: GameLevel = {
+    allowedComponents: ['dns', 'loadBalancer', 'appServer', 'database', 'readReplica'],
+    componentOptions: { appServer: { maxInstances: 2 }, readReplica: { maxInstances: 1 } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 900, wave: { rps: 160, lengthS: 60, mix: { read: 0.6, write: 0.4 } }, incident: { atS: 20, region: 'main' }, starMoney: [100, 190] },
+  };
+  const main = [{ id: 'lb', type: 'loadBalancer' }, { id: 'api', type: 'appServer', params: { instances: 2 } }, { id: 'db', type: 'database' }];
+  const standby = [{ id: 'lb2', type: 'loadBalancer', params: { region: 'standby' } }, { id: 'api2', type: 'appServer', params: { instances: 2, region: 'standby' } }, { id: 'rep', type: 'readReplica', params: { region: 'standby' } }];
+  const design = (ttlS: number, withStandby = true): Design => ({
+    components: withStandby ? [{ id: 'dns', type: 'dns', params: { ttlS } }, ...main, ...standby] : [{ id: 'dns', type: 'dns', params: { ttlS } }, ...main],
+    connections: [['client', 'dns'], ['dns', 'lb'], ['lb', 'api'], ['api', 'db'], ...(withStandby ? [['dns', 'lb2'], ['lb2', 'api2'], ['api2', 'rep'], ['rep', 'db']] : [])] as [string, string][],
+  });
+  const at = (seconds: number, d: Design) => run(callNow(createGame(regionLevel, d)), seconds, regionLevel);
+  // The incident is at 20 s into the wave.
+
+  it('before anything fails the DNS sends every request to the main Region, and the standby sits idle', () => {
+    const s = at(10, design(10));
+    expect(s.flow!.errors).toBe(0);
+    expect(s.flow!.inflow.lb).toBeCloseTo(160);
+    expect(s.flow!.inflow.lb2 ?? 0).toBe(0);
+  });
+
+  it('when the main Region falls every building in it is down, the standby stays up, and every request fails until the DNS switches', () => {
+    const s = at(22, design(10)); // 2 s after the fall, the TTL is 10 s
+    expect(s.incidentDone).toBe(true);
+    expect(s.buildings.filter(b => b.region !== 'standby' && b.type !== 'dns').every(b => b.instances.every(i => i.down))).toBe(true);
+    expect(s.buildings.filter(b => b.region === 'standby').every(b => b.instances.every(i => !i.down))).toBe(true);
+    expect(s.failover.switched).toBe(false);
+    expect(s.flow!.errors).toBe(1);
+    expect(s.reputation).toBeLessThan(100);
+  });
+
+  it('switches the users after the TTL: the standby serves them, and its Read Replica becomes the primary database', () => {
+    const s = at(35, design(10)); // the fall at 20 s, the switch at 30 s
+    expect(s.failover.switched).toBe(true);
+    expect(s.flow!.errors).toBe(0);
+    expect(s.flow!.inflow.lb2).toBeCloseTo(160);
+    expect(s.buildings.find(b => b.id === 'rep')!.type).toBe('promotedReplica');
+    expect(s.events.map(e => e.kind)).toContain('failover');
+  });
+
+  it('a Read Replica that answers reads only could not take the writes: promoting it is what lets the standby serve everything', () => {
+    const s = at(35, design(10));
+    expect(s.flow!.inflow.rep).toBeCloseTo(160); // reads and writes alike
+    expect(s.flow!.drop.rep ?? 0).toBe(0);
+  });
+
+  it('a shorter TTL switches sooner, and costs more each second', () => {
+    const switchedAt = (ttlS: number) => at(70, design(ttlS)).failover.switchAt! - (BUILD_PHASE_S + 20);
+    expect(switchedAt(5)).toBeCloseTo(5, 0);
+    expect(switchedAt(30)).toBeCloseTo(30, 0);
+    const price = (ttlS: number) => upkeepPerS(createGame(regionLevel, design(ttlS)));
+    expect(price(5)).toBeGreaterThan(price(10));
+    expect(price(10)).toBeGreaterThan(price(30));
+  });
+
+  it('waiting 30 s for the DNS loses the base: reputation falls too fast, while 10 s survives', () => {
+    expect(runToEnd(callNow(createGame(regionLevel, design(30))), regionLevel).phase).toBe('lost');
+    expect(runToEnd(callNow(createGame(regionLevel, design(10))), regionLevel).phase).toBe('won');
+  });
+
+  it('with no standby Region nothing can take the users, however fast the DNS is', () => {
+    const s = at(60, design(5, false));
+    expect(s.failover.switchAt).toBeNull();
+    expect(s.flow!.errors).toBe(1);
+  });
+
+  it('a DNS that is not connected to the standby Region switches the users to nothing', () => {
+    const d = design(5);
+    const s = at(40, { ...d, connections: d.connections.filter(([a, b]) => !(a === 'dns' && b === 'lb2')) });
+    expect(s.failover.switched).toBe(true);
+    expect(s.flow!.errors).toBe(1);
+  });
+
+  it('a building goes into the Region chosen when it is built, and a new Region has its own copy of each type', () => {
+    let s = createGame(regionLevel, { components: [], connections: [] });
+    s = build(s, 'appServer', regionLevel, undefined, 'standby');
+    s = build(s, 'appServer', regionLevel, undefined, 'main');
+    expect(s.buildings.map(b => [b.type, b.region ?? 'main'])).toEqual([['appServer', 'standby'], ['appServer', 'main']]);
+    const more = build(s, 'appServer', regionLevel, undefined, 'standby');
+    expect(more.buildings.find(b => b.region === 'standby')!.instances).toHaveLength(2);
+  });
+
+  it('there is one DNS for the whole design, wherever it is built', () => {
+    let s = build(createGame(regionLevel, { components: [], connections: [] }), 'dns', regionLevel, undefined, 'standby');
+    expect(s.buildings[0]!.region).toBeUndefined();
+    expect(buildProblem(s, 'dns', regionLevel, undefined, 'main')).toBe('built');
+    s = build(s, 'dns', regionLevel);
+    expect(s.buildings).toHaveLength(1);
+  });
+
+  it('a Region is a group: buildings connect inside it, and only the DNS and replication cross to the other', () => {
+    const s = createGame(regionLevel, design(10));
+    expect(connect(s, 'api', 'rep').events.at(-1)).toMatchObject({ kind: 'refused', reason: 'otherRegion' });
+    expect(connect(s, 'lb2', 'api').events.at(-1)).toMatchObject({ kind: 'refused', reason: 'otherRegion' });
+    expect(ids(s)).toContain('rep>db'); // replication crosses Regions
+    expect(ids(s)).toContain('dns>lb2'); // and so does the DNS
+  });
+
+  it('new buildings wire themselves inside their Region, the DNS reaches each Region, and the standby Read Replica copies the primary database', () => {
+    const l = regionLevel;
+    const order: [string, string][] = [['loadBalancer', 'main'], ['appServer', 'main'], ['database', 'main'], ['loadBalancer', 'standby'], ['appServer', 'standby'], ['readReplica', 'standby'], ['dns', 'main']];
+    const s = order.reduce((acc, [type, region]) => build(acc, type, l, undefined, region), createGame(l, { components: [], connections: [] }));
+    expect(named(s).sort()).toEqual(['appServer>database', 'appServer>readReplica', 'client>dns', 'dns>loadBalancer', 'dns>loadBalancer', 'loadBalancer>appServer', 'loadBalancer>appServer', 'readReplica>database']);
+    // The same buildings in the other order give the same wiring.
+    const reversed = [...order].reverse().reduce((acc, [type, region]) => build(acc, type, l, undefined, region), createGame(l, { components: [], connections: [] }));
+    expect(named(reversed).sort()).toEqual(named(s).sort());
+  });
+
+  it('a Region that falls where there is no DNS is not switched, and the design is saved with each building\'s Region', () => {
+    const s = createGame(regionLevel, design(10));
+    const saved = toDesign(s);
+    expect(saved.components.find(c => c.id === 'rep')!.params).toMatchObject({ region: 'standby' });
+    expect(saved.components.find(c => c.id === 'lb')!.params?.region).toBeUndefined();
+  });
+});
+
+describe('edge: the buildings that stand outside the Regions, and the way in through the gateway and the DNS', () => {
+  const lvl: GameLevel = {
+    allowedComponents: ['cdn', 'apiGateway', 'dns', 'loadBalancer', 'appServer', 'database', 'readReplica', 'objectStorage'],
+    componentOptions: { appServer: { maxInstances: 2 } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 2000, wave: { rps: 700, lengthS: 70, mix: { download: 0.35, abusive: 0.45, watch: 0.15, upload: 0.05 } }, clients: { watch: 35, abusive: 3 }, incident: { atS: 45, region: 'main' }, starMoney: [100, 300] },
+  };
+  const built = (order: [string, string?][]) => order.reduce((acc, [type, region]) => build(acc, type, lvl, undefined, region ?? 'main'), createGame(lvl, { components: [], connections: [] }));
+
+  it('the gateway stands in front of the DNS, in any build order: the users reach the gateway, the gateway the DNS, the DNS each Region', () => {
+    const wired = ['apiGateway>dns', 'client>apiGateway', 'dns>loadBalancer', 'dns>loadBalancer'];
+    const parts: [string, string?][] = [['loadBalancer'], ['loadBalancer', 'standby']];
+    const a = named(built([...parts, ['dns'], ['apiGateway']])).sort();
+    const b = named(built([...parts, ['apiGateway'], ['dns']])).sort();
+    const c = named(built([['apiGateway'], ['dns'], ...parts])).sort();
+    expect(a).toEqual(wired);
+    expect(b).toEqual(wired);
+    expect(c).toEqual(wired);
+  });
+
+  it('the CDN, the gateway and Object Storage belong to no Region, so a Region that falls does not take them down', () => {
+    const l: GameLevel = { ...lvl, play: { ...lvl.play, incident: { atS: 1, region: 'main' } } };
+    let s = createGame(l, { components: [{ id: 'cdn', type: 'cdn' }, { id: 'gw', type: 'apiGateway' }, { id: 'files', type: 'objectStorage' }, { id: 'lb', type: 'loadBalancer' }], connections: [] });
+    s = run(callNow(s), 3, l);
+    expect(s.buildings.find(b => b.id === 'lb')!.instances.every(i => i.down)).toBe(true);
+    for (const id of ['cdn', 'gw', 'files']) expect(s.buildings.find(b => b.id === id)!.instances.every(i => !i.down)).toBe(true);
+  });
+
+  it('a global building is one for the whole design, wherever it is built', () => {
+    const s = built([['objectStorage', 'standby'], ['cdn', 'standby'], ['apiGateway', 'standby']]);
+    expect(s.buildings.every(b => b.region === undefined)).toBe(true);
+    expect(buildProblem(s, 'cdn', lvl, undefined, 'main')).toBe('built');
+  });
+});
+
+// ───────── Events: a Topic gives every Subscription its own copy of each post (ADR-0009) ─────────
+describe('events: a Topic keeps every post for each Subscription, served by its own Workers', () => {
+  // 6 posts/s. A medium Worker takes 4 posts/s, so each Subscription needs two instances to keep up.
+  const pubSub: GameLevel = {
+    allowedComponents: ['appServer', 'database', 'messageQueue', 'topic', 'worker'],
+    componentOptions: { worker: { maxInstances: 4 } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01, maxQueueAgeS: 30 },
+    play: { startMoney: 900, wave: { rps: 30, lengthS: 30, mix: { post: 0.2, readFeed: 0.8 } }, starMoney: [100, 200],
+      subscriptions: { notifications: { maxLagS: 5 }, search: { maxLagS: 20 } } },
+  };
+  const worker = (id: string, subscription: string, instances = 2) => ({ id, type: 'worker', params: { subscription, instances } });
+  const withTopic = (n = 2, s = 2): Design => ({
+    components: [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 't', type: 'topic' }, worker('wn', 'notifications', n), worker('ws', 'search', s)],
+    connections: [['client', 'api'], ['api', 'db'], ['api', 't'], ['t', 'wn'], ['t', 'ws']],
+  });
+  const withQueue: Design = {
+    components: [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 'q', type: 'messageQueue' }, worker('wn', 'notifications'), worker('ws', 'search')],
+    connections: [['client', 'api'], ['api', 'db'], ['api', 'q'], ['q', 'wn'], ['q', 'ws']],
+  };
+  const play = (s: GameState, seconds: number) => run(s, seconds, pubSub);
+  const live = (design: Design) => callNow(createGame(pubSub, design));
+
+  it('a post is answered when it enters the Topic, and every Subscription processes every post', () => {
+    const s = play(live(withTopic()), 10);
+    expect(s.flow!.errors).toBe(0);
+    expect(s.flow!.p95).toBeLessThan(100);
+    // Both Subscriptions get all 6 posts/s, not a share of them.
+    expect(s.flow!.edge['t>wn']).toBeCloseTo(6);
+    expect(s.flow!.edge['t>ws']).toBeCloseTo(6);
+    expect(s.subBacklog['notifications']).toBeLessThan(1);
+    expect(s.subBacklog['search']).toBeLessThan(1);
+    expect(s.reputation).toBe(100);
+  });
+
+  it('a Message Queue gives each post to one Worker only: each Subscription misses the posts the other took, and falls behind', () => {
+    const s = play(live(withQueue), 15);
+    expect(s.flow!.errors).toBe(0); // the posts are answered: the problem is what never reaches each system
+    expect(s.subBacklog['notifications']).toBeGreaterThan(30); // about 3 posts/s missed for 15 s
+    expect(s.consumerLag['notifications']!).toBeGreaterThan(pubSub.play.subscriptions!.notifications!.maxLagS);
+    expect(s.reputation).toBeLessThan(100);
+  });
+
+  it('each Subscription has its own Backlog and Consumer Lag: a slow one does not slow the others', () => {
+    const s = play(live(withTopic(2, 1)), 10); // search: 4 posts/s of capacity against 6
+    expect(s.subBacklog['notifications']).toBeLessThan(1);
+    expect(s.consumerLag['notifications']).toBe(0);
+    expect(s.subBacklog['search']).toBeGreaterThan(15); // about 2 posts/s for 10 s
+    expect(s.consumerLag['search']).toBeCloseTo(s.subBacklog['search']! / 4, 1);
+    // Search is under its loose 20 s maximum: the reputation holds.
+    expect(s.reputation).toBe(100);
+  });
+
+  it('a Subscription with no Worker keeps every post, and its lag grows with the clock until the reputation falls', () => {
+    const noSearch: Design = { ...withTopic(), components: withTopic().components.filter(c => c.id !== 'ws'), connections: withTopic().connections.filter(([, to]) => to !== 'ws') };
+    const s = play(live(noSearch), 25);
+    expect(s.subBacklog['search']).toBeGreaterThan(140);
+    expect(s.consumerLag['search']).toBeGreaterThan(20);
+    expect(s.reputation).toBeLessThan(100);
+  });
+
+  it('records each Subscription\'s Consumer Lag every second, for the console chart', () => {
+    const s = play(live(withTopic(2, 1)), 6);
+    expect(s.history.at(-1)!.consumerLag?.['search']).toBeCloseTo(s.consumerLag['search']!, 0);
+    expect(Object.keys(s.history.at(-1)!.consumerLag ?? {})).toEqual(['notifications', 'search']);
+  });
+
+  it('the Drain Phase lasts until every Subscription has caught up', () => {
+    let s = play(live(withTopic(2, 1)), pubSub.play.wave.lengthS + 0.5);
+    expect(s.phase).toBe('drain');
+    expect(s.subBacklog['search']).toBeGreaterThan(30);
+    s = play(s, 30);
+    expect(s.phase).toBe('won');
+  });
+
+  it('a new Worker serves the first Subscription without one; when all have one, more capacity is an instance added from the inspector', () => {
+    let s = createGame(pubSub, { components: [{ id: 'api', type: 'appServer' }, { id: 't', type: 'topic' }], connections: [['client', 'api'], ['api', 't']] });
+    s = build(s, 'worker', pubSub);
+    s = build(s, 'worker', pubSub);
+    const workers = s.buildings.filter(b => b.type === 'worker');
+    expect(workers.map(w => w.params.subscription)).toEqual(['notifications', 'search']);
+    // The new Workers connect themselves to the Topic, not to the database: their work leaves the system.
+    expect(named(s).filter(l => l.includes('worker'))).toEqual(['topic>worker', 'topic>worker']);
+    expect(buildProblem(s, 'worker', pubSub)).toBe('allSubscribed');
+    const target = workers[1]!.id;
+    s = build(s, 'worker', pubSub, undefined, undefined, target);
+    expect(s.buildings.find(b => b.id === target)!.instances).toHaveLength(2);
+  });
+
+  it('a Topic connects itself between the app servers and the Workers, and the users cannot write to it straight', () => {
+    let s = createGame(pubSub, empty);
+    for (const type of ['appServer', 'worker', 'topic']) s = build(s, type, pubSub);
+    expect(named(s).sort()).toEqual(['appServer>topic', 'client>appServer', 'topic>worker']);
+    const topic = s.buildings.find(b => b.type === 'topic')!.id;
+    expect(connect(s, 'client', topic).events.at(-1)).toMatchObject({ kind: 'refused', reason: 'topicNotPublic' });
+  });
+
+  it('the Subscription of a Worker is picked in the build phase and locked during the wave', () => {
+    let s = createGame(pubSub, withTopic());
+    s = setSubscription(s, 'wn', 'search', pubSub);
+    expect(s.buildings.find(b => b.id === 'wn')!.params.subscription).toBe('search');
+    expect(setSubscription(s, 'wn', 'nothing', pubSub)).toBe(s);
+    const live = callNow(s);
+    expect(setSubscription(live, 'wn', 'notifications', pubSub).events.at(-1)).toMatchObject({ kind: 'refused', reason: 'subscriptionLocked' });
+    expect(toDesign(s).components.find(c => c.id === 'wn')!.params).toMatchObject({ subscription: 'search', instances: 2 });
+  });
+
+  it('a Topic that still holds posts for a Subscription cannot be removed', () => {
+    const s = play(live(withTopic(2, 1)), 10);
+    expect(demolish(s, 't').events.at(-1)).toMatchObject({ kind: 'refused', reason: 'topicHoldsMessages' });
+  });
+});
+
+describe('events: Partitions cap how many Worker instances of a Subscription can work', () => {
+  // 10 posts/s; a medium Worker takes 4, so three instances are needed, and three Partitions for them to work.
+  const level: GameLevel = {
+    allowedComponents: ['appServer', 'database', 'topic', 'worker'],
+    componentOptions: { worker: { maxInstances: 4 }, topic: { limits: { partitions: 6 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 900, wave: { rps: 50, lengthS: 30, mix: { post: 0.2, readFeed: 0.8 } }, starMoney: [100, 200], subscriptions: { notifications: { maxLagS: 5 } } },
+  };
+  const design = (partitions: number, instances: number): Design => ({
+    components: [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 't', type: 'topic', params: { partitions } }, { id: 'w', type: 'worker', params: { subscription: 'notifications', instances } }],
+    connections: [['client', 'api'], ['api', 'db'], ['api', 't'], ['t', 'w']],
+  });
+  const live = (d: Design) => callNow(createGame(level, d));
+
+  it('instances beyond the number of Partitions do no work: three Workers on two Partitions take 8 posts/s, not 12', () => {
+    const s = run(live(design(2, 3)), 10, level);
+    expect(s.flow!.usable['w']).toBe(2);
+    expect(s.flow!.subRelease['notifications']).toBeCloseTo(8);
+    expect(s.subBacklog['notifications']).toBeGreaterThan(15);
+  });
+
+  it('with as many Partitions as instances every instance works and the Subscription keeps up', () => {
+    const s = run(live(design(3, 3)), 10, level);
+    expect(s.flow!.usable['w']).toBe(3);
+    expect(s.subBacklog['notifications']).toBeLessThan(1);
+    expect(s.flow!.partitions['t']).toHaveLength(3);
+    expect(s.flow!.partitions['t']!.every(l => l > 0.8 && l <= 1)).toBe(true); // 10/3 posts/s on each 4 posts/s instance
+  });
+
+  it('more Partitions than instances: one instance reads several Partitions', () => {
+    const s = run(live(design(4, 2)), 10, level);
+    expect(s.flow!.usable['w']).toBe(2);
+    expect(s.flow!.subRelease['notifications']).toBeCloseTo(8);
+  });
+
+  it('each Partition costs $5 a month on top of the Topic price, and Partitions change only in the build phase', () => {
+    let s = createGame(level, design(2, 1));
+    const price = (st: GameState) => upkeepPerS(st);
+    const before = price(s);
+    s = setPartitions(s, 't', 4, level);
+    expect(s.buildings.find(b => b.id === 't')!.params.partitions).toBe(4);
+    expect(price(s) - before).toBeCloseTo(10 / 100);
+    expect(setPartitions(s, 't', 7, level)).toBe(s); // over the level's maximum
+    expect(setPartitions(callNow(s), 't', 3, level).events.at(-1)).toMatchObject({ kind: 'refused', reason: 'partitionsLocked' });
+    expect(toDesign(s).components.find(c => c.id === 't')!.params).toMatchObject({ partitions: 4 });
+  });
+});
+
+describe('events: the Partition Key spreads posts over the Partitions, and a poor one makes a Hot Partition', () => {
+  // 10 posts/s over 3 Partitions, read by 3 medium instances (4 posts/s each). Country sends 60% of posts to one Partition.
+  const level: GameLevel = {
+    allowedComponents: ['appServer', 'database', 'topic', 'worker'],
+    componentOptions: { worker: { maxInstances: 4 }, topic: { limits: { partitions: 6 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 900, wave: { rps: 50, lengthS: 30, mix: { post: 0.2, readFeed: 0.8 } }, starMoney: [100, 200], subscriptions: { notifications: { maxLagS: 5 } },
+      partitionKeys: { country: [0.6, 0.25, 0.15], userId: [0.17, 0.17, 0.17, 0.17, 0.16, 0.16] } },
+  };
+  const design = (partitionKey: string, partitions = 3, instances = 3): Design => ({
+    components: [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 't', type: 'topic', params: { partitions, partitionKey } }, { id: 'w', type: 'worker', params: { subscription: 'notifications', instances } }],
+    connections: [['client', 'api'], ['api', 'db'], ['api', 't'], ['t', 'w']],
+  });
+  const play = (d: Design) => run(callNow(createGame(level, d)), 10, level);
+
+  it('an even key keeps every instance under its capacity', () => {
+    const s = play(design('userId'));
+    expect(hotShardOf(s.flow!.partitions['t'])).toBeNull();
+    expect(s.subBacklog['notifications']).toBeLessThan(1);
+  });
+
+  it('a skewed key sends most posts to one Partition: its instance falls behind while the others have room', () => {
+    const s = play(design('country'));
+    expect(hotShardOf(s.flow!.partitions['t'])).toBe(0);
+    expect(s.subBacklog['notifications']).toBeGreaterThan(15); // about 6 − 4 posts/s for 10 s
+    expect(s.consumerLag['notifications']).toBeGreaterThan(4.5); // about 20 posts waiting in Partition 1, read at 4 posts/s
+    expect(s.partBacklog['t|notifications']![0]).toBeGreaterThan(15); // they wait in the hot Partition, not in the others
+    expect(s.partBacklog['t|notifications']![1]).toBeLessThan(1);
+  });
+
+  it('more Partitions and instances do not cool a Hot Partition: the busy key value stays on one Partition', () => {
+    const s = play(design('country', 6, 4));
+    expect(s.subBacklog['notifications']).toBeGreaterThan(15);
+  });
+
+  it('the key is the first on offer by default, and can be changed only in the build phase', () => {
+    let s = createGame(level, { ...design('country'), components: design('country').components.map(c => (c.id === 't' ? { id: 't', type: 'topic', params: { partitions: 3 } } : c)) });
+    expect(hotShardOf(run(callNow(s), 10, level).flow!.partitions['t'])).toBe(0); // country, the first key
+    s = setPartitionKey(s, 't', 'userId', level);
+    expect(s.buildings.find(b => b.id === 't')!.params.partitionKey).toBe('userId');
+    expect(setPartitionKey(callNow(s), 't', 'country', level).events.at(-1)).toMatchObject({ kind: 'refused', reason: 'partitionKeyLocked' });
+  });
+});
+
+describe('events: the news feed is built when posts are written (fan-out on write) or when feeds are read (fan-out on read)', () => {
+  // 5 posts/s and 120 feed reads/s. An account has 30 followers and a user follows 20 accounts. A small database serves 400 req/s.
+  const level: GameLevel = {
+    allowedComponents: ['appServer', 'database', 'topic', 'worker'],
+    componentOptions: { worker: { maxInstances: 4 } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 900, wave: { rps: 125, lengthS: 30, mix: { post: 0.04, readFeed: 0.96 } }, starMoney: [100, 200],
+      subscriptions: { notifications: { maxLagS: 10 }, feed: { maxLagS: 10 } }, feed: { subscription: 'feed', followers: 30, follows: 20 } },
+  };
+  const base: Design['components'] = [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 't', type: 'topic' }, { id: 'wn', type: 'worker', params: { subscription: 'notifications', instances: 2 } }];
+  const onRead: Design = { components: base, connections: [['client', 'api'], ['api', 'db'], ['api', 't'], ['t', 'wn']] };
+  const onWrite: Design = {
+    components: [...base, { id: 'wf', type: 'worker', params: { subscription: 'feed', instances: 2 } }],
+    connections: [...onRead.connections, ['t', 'wf'], ['wf', 'db']],
+  };
+  const play = (d: Design) => run(callNow(createGame(level, d)), 10, level);
+
+  it('fan-out on read: each feed read gathers the posts of 20 accounts, and the database cannot keep up', () => {
+    const s = play(onRead);
+    expect(s.flow!.load['db']).toBe(1);
+    expect(s.flow!.errors).toBeGreaterThan(0.5);
+  });
+
+  it('fan-out on write: the Feed Worker writes each post to 30 followers, and a feed read is one read', () => {
+    const s = play(onWrite);
+    expect(s.flow!.edge['wf>db']).toBeCloseTo(5 * 30); // 150 writes/s
+    expect(s.flow!.load['db']).toBeCloseTo((150 + 120) / 400, 1);
+    expect(s.flow!.errors).toBe(0);
+    expect(s.subBacklog['feed']).toBeLessThan(1);
+  });
+
+  it('a Feed Worker with no way to the database writes no feed, so feed reads still gather every account', () => {
+    const cut: Design = { ...onWrite, connections: onWrite.connections.filter(([from]) => from !== 'wf') };
+    expect(play(cut).flow!.load['db']).toBe(1);
+  });
+
+  it('a new Feed Worker connects itself to the Topic and to the database; the others only to the Topic', () => {
+    let s = createGame(level, { components: base.slice(0, 3), connections: [['client', 'api'], ['api', 'db'], ['api', 't']] });
+    s = build(build(s, 'worker', level), 'worker', level);
+    const feedWorker = s.buildings.find(b => b.params.subscription === 'feed')!.id;
+    const notifyWorker = s.buildings.find(b => b.params.subscription === 'notifications')!.id;
+    expect(s.links.some(l => l.from === feedWorker && l.to === 'db')).toBe(true);
+    expect(s.links.some(l => l.from === notifyWorker)).toBe(false);
+  });
+});
+
+describe('events: a celebrity makes fan-out on write explode; the Celebrity Limit merges their posts on read (the hybrid feed)', () => {
+  // 10 posts/s, 100 feed reads/s, a small database (400 req/s). An account has 15 followers; from 5 s into the wave, for 20 s,
+  // 30% of the posts are a celebrity's, with 3000 followers. A user follows one celebrity.
+  const level: GameLevel = {
+    allowedComponents: ['appServer', 'database', 'topic', 'worker'],
+    componentOptions: { worker: { maxInstances: 4 }, topic: { limits: { partitions: 6 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 900, wave: { rps: 110, lengthS: 40, mix: { post: 10 / 110, readFeed: 100 / 110 } }, starMoney: [100, 200],
+      subscriptions: { feed: { maxLagS: 20 } },
+      feed: { subscription: 'feed', followers: 15, follows: 20, celebrity: { atS: 5, lengthS: 20, share: 0.3, followers: 3000, followed: 1 } } },
+  };
+  const design = (celebrityLimit?: number): Design => ({
+    components: [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 't', type: 'topic', params: { partitions: 3 } },
+      { id: 'wf', type: 'worker', params: { subscription: 'feed', instances: 3, ...(celebrityLimit !== undefined ? { celebrityLimit } : {}) } }],
+    connections: [['client', 'api'], ['api', 'db'], ['api', 't'], ['t', 'wf'], ['wf', 'db']],
+  });
+  const at = (d: Design, seconds: number) => run(callNow(createGame(level, d)), seconds, level);
+
+  it('before the celebrity posts, fan-out on write is calm: 150 writes and 100 reads a second', () => {
+    const s = at(design(), 4);
+    expect(s.flow!.edge['wf>db']).toBeCloseTo(150);
+    expect(s.flow!.errors).toBe(0);
+  });
+
+  it('with no limit, each celebrity post is written into 3000 feeds: the database is flooded and feed reads fail', () => {
+    const s = at(design(), 10);
+    expect(s.events.some(e => e.kind === 'celebrity')).toBe(true);
+    expect(s.flow!.edge['wf>db']).toBeGreaterThan(5000);
+    expect(s.flow!.errors).toBeGreaterThan(0.3);
+  });
+
+  it('a Celebrity Limit of 1000 followers skips their fan-out; each feed read merges one more read for the celebrity', () => {
+    const s = at(design(1000), 10);
+    expect(s.flow!.edge['wf>db']).toBeCloseTo(7 * 15); // only the normal accounts' posts are written
+    expect(s.flow!.feedReadCost).toBe(2);
+    expect(s.flow!.errors).toBe(0);
+  });
+
+  it('a limit under a normal account\'s followers skips everyone: back to fan-out on read, and the database is flooded by reads', () => {
+    const s = at(design(10), 3);
+    expect(s.flow!.fanOutOnWrite).toBe(false);
+    expect(s.flow!.feedReadCost).toBe(20);
+    expect(s.flow!.errors).toBeGreaterThan(0.3);
+  });
+
+  it('the limit is free and can change at any time; none removes it', () => {
+    let s = at(design(), 2);
+    s = setCelebrityLimit(s, 'wf', 1000);
+    expect(s.buildings.find(b => b.id === 'wf')!.params.celebrityLimit).toBe(1000);
+    expect(setCelebrityLimit(s, 'wf', 999)).toBe(s);
+    expect(setCelebrityLimit(s, 'wf', undefined).buildings.find(b => b.id === 'wf')!.params.celebrityLimit).toBeUndefined();
+  });
+});
+
+describe('events: a Worker instance that goes down makes its group rebalance; a spare instance takes over its Partitions', () => {
+  // 10 posts/s over 3 Partitions; the first instance of the Notifications Worker goes down 10 s into the wave.
+  const level: GameLevel = {
+    allowedComponents: ['appServer', 'database', 'topic', 'worker'],
+    componentOptions: { worker: { maxInstances: 4 }, topic: { limits: { partitions: 6 } } },
+    requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+    play: { startMoney: 900, wave: { rps: 50, lengthS: 40, mix: { post: 0.2, readFeed: 0.8 } }, starMoney: [100, 200],
+      subscriptions: { notifications: { maxLagS: 10 } }, incident: { atS: 10, componentType: 'worker' } },
+  };
+  const design = (instances: number): Design => ({
+    components: [{ id: 'api', type: 'appServer' }, { id: 'db', type: 'database' }, { id: 't', type: 'topic', params: { partitions: 3 } }, { id: 'w', type: 'worker', params: { subscription: 'notifications', instances } }],
+    connections: [['client', 'api'], ['api', 'db'], ['api', 't'], ['t', 'w']],
+  });
+  const at = (instances: number, seconds: number) => run(callNow(createGame(level, design(instances))), seconds, level);
+
+  it('the group stops for 2 s: nothing is read, and posts wait', () => {
+    const s = at(4, 11);
+    expect(s.events.some(e => e.kind === 'rebalance' && e.id === 'w')).toBe(true);
+    expect(s.flow!.subRelease['notifications'] ?? 0).toBe(0);
+    expect(s.subBacklog['notifications']).toBeGreaterThan(5);
+  });
+
+  it('then the spare instance, idle until now, reads the Partition of the fallen one, and the group catches up', () => {
+    const s = at(4, 25);
+    expect(s.flow!.usable['w']).toBe(3);
+    expect(s.subBacklog['notifications']).toBeLessThan(1);
+    expect(s.reputation).toBe(100);
+  });
+
+  it('without a spare, two instances read three Partitions: one reads two and falls behind', () => {
+    const s = at(3, 30);
+    expect(s.subBacklog['notifications']).toBeGreaterThan(20);
+  });
+});
+
+describe('once a level is won or lost, the design and money no longer change', () => {
+  it('ignores demolish, resize, wiring and parameter changes after winning', () => {
+    const simple: GameLevel = {
+      allowedComponents: ['appServer', 'cache', 'database'],
+      componentOptions: {},
+      requirements: { p95Ms: 300, maxErrorRate: 0.01 },
+      play: { startMoney: 200, wave: { rps: 100, lengthS: 10 }, starMoney: [150, 220], shardKeys: { userId: [0.5, 0.5] } },
+    };
+    const won = runToEnd(callNow(createGame(simple, {
+      components: [{ id: 'api', type: 'appServer' }, { id: 'c', type: 'cache' }, { id: 'db', type: 'database' }],
+      connections: [['client', 'api'], ['api', 'c'], ['c', 'db']],
+    })), simple);
+    expect(won.phase).toBe('won');
+    expect(demolish(won, 'c')).toBe(won);
+    expect(resize(won, 'api', 'large')).toBe(won);
+    expect(disconnect(won, 'api', 'c')).toBe(won);
+    expect(connect(won, 'api', 'db')).toBe(won);
+    expect(rewire(won)).toBe(won);
+    expect(setTtl(won, 'c', 120)).toBe(won);
+    expect(setShardKey(won, 'db', 'userId', simple)).toBe(won);
   });
 });

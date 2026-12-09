@@ -1,5 +1,5 @@
-import type { Design } from '../engine/types';
-import { modeRank, type Mode } from '../levels/modes';
+import type { Design } from '../catalog/types';
+import { isMode, modeRank, type Mode } from '../levels/modes';
 
 // Player progress lives only in this browser (ADR-0003). Every read and write tolerates storage
 // being unavailable (private windows, blocked site data): the game still works, it just forgets.
@@ -29,7 +29,9 @@ export function loadProgress(): Progress {
     const raw = localStorage.getItem(KEY);
     if (!raw) return empty();
     const parsed = JSON.parse(raw) as Progress;
-    return parsed?.version === 1 && parsed.levels && typeof parsed.levels === 'object' ? parsed : empty();
+    if (!parsed || parsed.version !== 1 || !parsed.levels || typeof parsed.levels !== 'object') return empty();
+    const { mode, ...rest } = parsed;
+    return mode !== undefined && isMode(String(mode)) ? { ...rest, mode } : rest;
   } catch {
     return empty();
   }

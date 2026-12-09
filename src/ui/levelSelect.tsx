@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { LevelDefinition } from '../levels/levels';
 import { isUnlocked, playMode, type Progress } from '../progress/progress';
+import { maxStarsOf } from '../realtime/game';
 import { Stars } from './stars';
 import { FeedbackButton } from './feedbackDialog';
 import { manualHref, modeHref, optionsHref, playHref } from './routes';
@@ -45,6 +46,7 @@ function Briefing({ level, number, state, newTypes, progress }: { level: LevelDe
         <li><span aria-hidden="true">⚠</span> {t.objectiveErrors(level.requirements.maxErrorRate)}</li>
         {level.requirements.maxQueueAgeS !== undefined && <li><span aria-hidden="true">⏳</span> {t.objectiveQueueAge(level.requirements.maxQueueAgeS)}</li>}
         {level.requirements.maxReplicationLagS !== undefined && <li><span aria-hidden="true">⏪</span> {t.objectiveReplicationLag(level.requirements.maxReplicationLagS)}</li>}
+        {level.requirements.maxStaleS !== undefined && <li><span aria-hidden="true">🕒</span> {t.objectiveFreshness(level.requirements.maxStaleS)}</li>}
         <li><span aria-hidden="true">👥</span> {t.rt.waveShort(level.play.wave.rps, level.play.wave.lengthS)}{level.play.wave.mix ? ` · ${t.rt.mixShort(level.play.wave.mix)}` : ''}</li>
       </ul>
       {state !== 'locked' && (
@@ -82,7 +84,6 @@ export function LevelSelect({ levels, progress, notice, storageWorks }: Props) {
   const ids = levels.map(l => l.id);
   const chapters = [...new Set(levels.map(l => l.chapter))];
   const starsOf = (id: string) => progress.levels[id]?.bestStars ?? 0;
-  const maxStarsOf = (l: LevelDefinition) => 1 + l.starCostThresholds.length;
   const totalStars = levels.reduce((sum, l) => sum + starsOf(l.id), 0);
   const maxStars = levels.reduce((sum, l) => sum + maxStarsOf(l), 0);
   // The next level to play: the first unlocked one not passed yet.

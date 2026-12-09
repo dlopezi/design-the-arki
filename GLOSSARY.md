@@ -7,7 +7,7 @@ A browser puzzle game where players design software architectures that must surv
 ### Levels and progression
 
 **Level**:
-A single puzzle: a traffic profile, requirements, a budget, the allowed components and optional failure events. The campaign map presents it to players as a *mission*; in code and docs it stays a level.
+A single puzzle: one Wave of users, Requirements, the starting Money, the allowed components and an optional Failure Event. The campaign map presents it to players as a *mission*; in code and docs it stays a level.
 _Avoid_: Stage, mission, puzzle
 
 **Chapter**:
@@ -32,10 +32,7 @@ _Avoid_: Goals, objectives
 
 **Queue Age**:
 How long the oldest Message in a Message Queue has been waiting; async levels set a maximum.
-_Avoid_: Processing deadline, delay (consumer lag is the Kafka name, usually counted in messages)
-
-**Budget**:
-The maximum monthly cost a design may have in a level.
+_Avoid_: Processing deadline, delay, Consumer Lag (reserved for Topic Subscriptions)
 
 **Stars**:
 One for lasting the wave, plus one for each money threshold reached by the money left at the end.
@@ -75,8 +72,44 @@ A component that accepts async requests, answers the caller at once and holds th
 _Avoid_: Broker, queue (alone)
 
 **Worker**:
-A component that takes Messages from a Message Queue and processes them in the background; several Workers share one queue without a load balancer.
+A component that takes Messages from a Message Queue or a Topic and processes them in the background; several Workers share one queue without a load balancer. On a Topic, one Worker building with its Subscription is one consumer group.
 _Avoid_: Consumer, job runner
+
+**Topic**:
+A component that accepts posts as Messages and keeps a copy of each one for every Subscription (pub/sub), split over Partitions, like a Kafka topic.
+_Avoid_: Stream, event bus, broker, queue
+
+**Partition**:
+One ordered slice of a Topic. Only as many Worker instances of one Subscription as there are Partitions can work at once.
+_Avoid_: Shard (reserved for the database)
+
+**Partition Key**:
+The field that decides which Partition of a Topic gets a Message (for example user id or post id).
+_Avoid_: Shard Key (reserved for the database), routing key
+
+**Hot Partition**:
+A Partition that gets far more Messages than the others, usually because of a poor Partition Key.
+_Avoid_: Hot Shard (reserved for the database), hotspot
+
+**Subscription**:
+One system that reads every Message of a Topic (for example notifications, search, analytics or the feed); a Worker setting. Each Subscription has its own Backlog and Consumer Lag.
+_Avoid_: Subscriber, listener, consumer group (the Worker building is the group)
+
+**Consumer Lag**:
+How long the oldest Message a Subscription has not processed has been waiting, in seconds; a level sets a maximum for each Subscription.
+_Avoid_: Queue Age (reserved for the Message Queue), delay
+
+**Fan-out on write**:
+Building each user's feed ahead: a Feed Worker writes every post into the feed of every follower, so reading a feed is one read.
+_Avoid_: Push model (alone), precomputed feed
+
+**Fan-out on read**:
+Building a feed when it is read, by gathering the posts of every followed account; there is no Feed Worker.
+_Avoid_: Pull model (alone)
+
+**Celebrity Limit**:
+A setting of the Feed Worker: posts of accounts with more followers than the limit are not fanned out on write but merged when a feed is read (the hybrid model).
+_Avoid_: Influencer cap, threshold (alone)
 
 **Read Replica**:
 A copy of the database that answers reads only and is always a little behind the primary database.
@@ -92,7 +125,7 @@ _Avoid_: Partition (reserved for message streams), segment
 
 **Shard Key**:
 The field that decides which Shard holds a piece of data (for example user id, country or date).
-_Avoid_: Partition key, split key
+_Avoid_: Partition Key (reserved for Topics), split key
 
 **Hot Shard**:
 A Shard that gets far more traffic than the others, usually because of a poor Shard Key.
@@ -101,6 +134,30 @@ _Avoid_: Hotspot, overloaded node
 **Object Storage**:
 A component that stores large files and lets users upload and download them directly, so the app servers never carry the files.
 _Avoid_: File server, bucket (alone), blob store
+
+**CDN**:
+A component in front of an origin that answers a share of requests close to the user with very low latency; the rest go on to the origin.
+_Avoid_: Edge cache, mirror
+
+**API Gateway**:
+The single entry to the system: it checks and routes every request and applies the Client Limit.
+_Avoid_: Proxy, rate limiter (the limit is one of its functions)
+
+**Client Limit**:
+The most requests per second one client may send through the API Gateway; the rest are rejected.
+_Avoid_: Throttle, quota
+
+**DNS**:
+A component that decides which Region users reach, and switches them to the standby Region when the main one fails.
+_Avoid_: Name server, global load balancer
+
+**Region**:
+A complete copy of the base in another part of the world. A design has a main Region and may have a standby Region. Not the same as a map zone (edge, application, data).
+_Avoid_: Datacenter, zone, availability zone
+
+**Failover**:
+The switch to the standby Region when the main Region fails: the DNS sends users there and its Read Replica becomes the primary database.
+_Avoid_: Switchover, disaster recovery
 
 ### Requests
 
@@ -113,11 +170,11 @@ A read that must show the user's own latest change, so it goes to the primary da
 _Avoid_: Fresh read, strong read
 
 **Message**:
-An async request while it sits in a Message Queue or is processed by a Worker; it is not lost when a Worker goes down.
+An async request while it sits in a Message Queue or a Topic or is processed by a Worker; it is not lost when a Worker goes down.
 _Avoid_: Job, event, task
 
 **Backlog**:
-The Messages waiting in a Message Queue at a given moment.
+The Messages waiting in a Message Queue, or for one Subscription of a Topic, at a given moment.
 _Avoid_: Queue length, lag
 
 **Building**:
@@ -167,11 +224,8 @@ The base's health during the wave: it falls while requests fail or are too slow,
 _Avoid_: Health, HP, lives
 
 **Simulation**:
-A deterministic, seeded run of a level's traffic through a design that produces metrics and a pass/fail result.
+A deterministic run of a level in real time: the same actions at the same times always give the same game (ADR-0005).
 _Avoid_: Run, test
-
-**Traffic Profile**:
-The level-defined shape of incoming requests over time.
 
 **Failure Event**:
 A scripted incident during a simulation, such as a traffic spike or a node or zone outage.

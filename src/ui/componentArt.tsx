@@ -15,6 +15,11 @@ export const componentArt: Record<string, { color: string }> = {
   worker: { color: '#22b8cf' },
   readReplica: { color: '#7c8cff' },
   objectStorage: { color: '#e0794a' },
+  cdn: { color: '#2dd4bf' },
+  apiGateway: { color: '#a3e635' },
+  dns: { color: '#f472b6' },
+  topic: { color: '#facc15' },
+  promotedReplica: { color: '#9b6bff' },
 };
 
 /** The name players see for a component type: its real name (load balancer, app server…), never a made-up one. */
@@ -147,6 +152,47 @@ export const buildings: Record<string, (p: Palette) => ReactNode> = {
     <IsoBox cx={32} cy={35} w={9} h={11} p={p} />
     <path d="M32 12 L32 22 M27 17 L32 12 L37 17" fill="none" stroke={p.glow} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
   </>,
+  // A signpost with two arrows: it decides which way the users go.
+  dns: p => <>
+    <IsoBox cx={32} cy={56} w={9} h={5} p={p} />
+    <path d="M32 52 L32 14" stroke={p.dark} strokeWidth={3.2} strokeLinecap="round" />
+    <path d="M32 20 L48 20 L53 25 L48 30 L32 30 Z" fill={p.light} stroke={p.dark} strokeWidth={1} strokeLinejoin="round" />
+    <path d="M32 34 L16 34 L11 39 L16 44 L32 44 Z" fill={p.base} stroke={p.dark} strokeWidth={1} strokeLinejoin="round" />
+    <circle cx={32} cy={12} r={2.4} fill={p.glow} />
+  </>,
+  // The standby copy that took over: a silo with a star, where the primary database was.
+  promotedReplica: p => <>
+    <Cylinder cx={32} cy={52} r={13} h={30} p={p} />
+    <path d="M32 12 L34.4 18 L40.8 18.4 L35.8 22.4 L37.4 28.6 L32 25.2 L26.6 28.6 L28.2 22.4 L23.2 18.4 L29.6 18 Z" fill={p.glow} stroke={p.dark} strokeWidth={0.8} strokeLinejoin="round" />
+  </>,
+  // A gate in a wall: every request passes through one door, and the wrong ones are stopped at the bar.
+  apiGateway: p => <>
+    <IsoBox cx={18} cy={50} w={10} h={26} p={p} />
+    <IsoBox cx={46} cy={50} w={10} h={26} p={p} />
+    <path d="M18 30 L46 30" stroke={p.top} strokeWidth={3} strokeLinecap="round" />
+    <path d="M25 49 L39 49" stroke={p.glow} strokeWidth={1.8} strokeLinecap="round" />
+    <path d="M32 34 L32 46" stroke={p.glow} strokeWidth={1.4} strokeLinecap="round" opacity={0.7} />
+  </>,
+  // A dish on a mast: answers downloads close to the users, so the origin behind it stays calm.
+  cdn: p => <>
+    <IsoBox cx={32} cy={54} w={12} h={6} p={p} />
+    <path d="M32 48 L32 30" stroke={p.dark} strokeWidth={3} strokeLinecap="round" />
+    <path d="M18 24 Q32 40 46 24 Z" fill={p.light} stroke={p.dark} strokeWidth={1} strokeLinejoin="round" />
+    <path d="M32 31 L32 15" stroke={p.glow} strokeWidth={1.6} strokeLinecap="round" />
+    <circle cx={32} cy={13} r={2.4} fill={p.glow} />
+    <path d="M22 12 Q32 4 42 12" fill="none" stroke={p.glow} strokeWidth={1.4} strokeLinecap="round" opacity={0.8} />
+  </>,
+  // A log in layers with a mast that sends three copies out: one post in, a copy for every Subscription.
+  topic: p => <>
+    <IsoBox cx={32} cy={54} w={20} h={5} p={p} />
+    <IsoBox cx={32} cy={49} w={17} h={5} p={p} />
+    <IsoBox cx={32} cy={44} w={14} h={5} p={p} />
+    <polygon points={faceQuad('right', 32, 44, 14, 0.1, 0.9, 1.5, 3.5)} fill={p.window} />
+    <path d="M32 38 L32 22" stroke={p.dark} strokeWidth={3} strokeLinecap="round" />
+    <circle cx={32} cy={20} r={3} fill={p.glow} />
+    <path d="M36 18 L50 10 M36 20 L52 20 M36 22 L50 30" fill="none" stroke={p.glow} strokeWidth={1.6} strokeLinecap="round" />
+    <path d="M46 8 L50 10 L47 14 M49 17 L52 20 L49 23 M47 26 L50 30 L46 32" fill="none" stroke={p.glow} strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" />
+  </>,
   // A copy of the database: two small silos side by side, with an arrow that carries the copy to the new one.
   readReplica: p => <>
     <Cylinder cx={20} cy={50} r={8} h={18} p={p} />
@@ -169,14 +215,5 @@ export function Building({ type, size, down = false }: { type: string; size: num
   );
 }
 
-/** Sets `--art` to the type's colour; the hotbar card and the badge read it. */
+/** Sets `--art` to the type's colour; the Manual detail card reads it. */
 export const artStyle = (type: string, down = false) => ({ '--art': down ? GREY : componentArt[type]?.color ?? GREY }) as CSSProperties;
-
-/** The building at the left of a component (or, small, an instance) on the diagram. */
-export function ComponentBadge({ type, small = false, down = false }: { type: string; small?: boolean; down?: boolean }) {
-  return (
-    <span className={`art-badge${small ? ' small' : ''}`} style={artStyle(type, down)}>
-      <Building type={type} size={small ? 34 : 54} down={down} />
-    </span>
-  );
-}
