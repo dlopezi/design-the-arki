@@ -215,14 +215,5 @@ export function Building({ type, size, down = false }: { type: string; size: num
   );
 }
 
-/** Sets `--art` to the type's colour; the hotbar card and the badge read it. */
+/** Sets `--art` to the type's colour; the Manual detail card reads it. */
 export const artStyle = (type: string, down = false) => ({ '--art': down ? GREY : componentArt[type]?.color ?? GREY }) as CSSProperties;
-
-/** The building at the left of a component (or, small, an instance) on the diagram. */
-export function ComponentBadge({ type, small = false, down = false }: { type: string; small?: boolean; down?: boolean }) {
-  return (
-    <span className={`art-badge${small ? ' small' : ''}`} style={artStyle(type, down)}>
-      <Building type={type} size={small ? 34 : 54} down={down} />
-    </span>
-  );
-}

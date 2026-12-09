@@ -38,7 +38,7 @@ const rules: Rule[] = [
   {
     term: 'Level', use: '"level" in code and docs ("mission" is only what the player reads)', files: p => isCode(p) && !p.endsWith('.json') && !playerText.has(p),
     avoid: /\bmissions?\b/gi,
-    baseline: { 'src/progress/progress.test.ts': 1, 'src/progress/progress.ts': 2, 'src/ui/App.tsx': 5, 'src/ui/levelSelect.tsx': 7, 'src/ui/modePicker.tsx': 2, 'src/ui/play/PlayScreen.tsx': 8, 'src/ui/routes.ts': 1, 'e2e/async.spec.ts': 12, 'e2e/helpers.ts': 1, 'e2e/home.spec.ts': 9, 'e2e/landing.spec.ts': 3, 'e2e/modes.spec.ts': 5, 'e2e/play.spec.ts': 3, 'e2e/tutorial.spec.ts': 2 },
+    baseline: { 'src/progress/progress.test.ts': 1, 'src/progress/progress.ts': 2, 'src/ui/App.tsx': 5, 'src/ui/levelSelect.tsx': 7, 'src/ui/modePicker.tsx': 2, 'src/ui/play/PlayScreen.tsx': 4, 'src/ui/routes.ts': 1, 'e2e/async.spec.ts': 12, 'e2e/helpers.ts': 1, 'e2e/home.spec.ts': 9, 'e2e/landing.spec.ts': 3, 'e2e/modes.spec.ts': 5, 'e2e/play.spec.ts': 3, 'e2e/tutorial.spec.ts': 2 },
   },
   {
     term: 'Manual', use: '"Manual" (Field Manual and Building Archive are old names)', files: isCode,

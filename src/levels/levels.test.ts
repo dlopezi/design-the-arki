@@ -3,7 +3,8 @@ import { catalog } from '../catalog/catalog';
 import { designCost } from '../realtime/game';
 import { hotShardOf } from '../realtime/flow';
 import { callNow, createGame, run, runToEnd, starsOf } from '../realtime/game';
-import { allLevels, parseLevel } from './levels';
+import { allLevels } from './levels';
+import { parseLevel } from './schema';
 import { levelTextEs } from './text.es';
 
 describe('Spanish level texts', () => {

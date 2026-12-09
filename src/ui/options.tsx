@@ -1,29 +1,23 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { lang, LANGS, setLang, t } from '../i18n';
 import type { Mode } from '../levels/modes';
+import { ModalDialog } from './modalDialog';
 import { levelsHref, modeHref } from './routes';
 import { setSoundOn, soundOn } from './sound';
 
 function ConfirmReset({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    cancelRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  useEffect(() => { cancelRef.current?.focus(); }, []);
   return (
-    <div className="backdrop" onClick={onCancel}>
-      <div className="report" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={e => e.stopPropagation()}>
-        <h2 id={titleId}>{t.levelSelect.resetTitle}</h2>
-        <p className="muted">{t.levelSelect.resetBody}</p>
-        <div className="actions">
-          <button ref={cancelRef} className="secondary" onClick={onCancel}>{t.levelSelect.cancel}</button>
-          <button className="danger" onClick={onConfirm}>{t.levelSelect.reset}</button>
-        </div>
+    <ModalDialog className="report" labelledBy={titleId} onClose={onCancel}>
+      <h2 id={titleId}>{t.levelSelect.resetTitle}</h2>
+      <p className="muted">{t.levelSelect.resetBody}</p>
+      <div className="actions">
+        <button ref={cancelRef} className="secondary" onClick={onCancel}>{t.levelSelect.cancel}</button>
+        <button className="danger" onClick={onConfirm}>{t.levelSelect.reset}</button>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
